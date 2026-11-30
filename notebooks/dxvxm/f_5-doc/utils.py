@@ -8,8 +8,16 @@ import requests
 def _check_raw_dades_obertes(response: requests.Response) -> None:
     """
     Levanta un error si los datos no tienen el formato esperado
-    de la API de Dades Obertes Catalunya.
+    de la API de Dades Obertes Catalunya o si la query es errónea.
     """
+
+    if not response.ok:
+
+        error = response.json()
+        
+        print("Error en la consulta. Código:", error.get("code"))
+        print("Mensaje:", error.get("message"))
+
     mensaje_error = "Error de formato para los datos de la API de Dades Obertes Catalunya."
 
     response.raise_for_status()
@@ -51,3 +59,26 @@ def query_dades_obertes(resource_code: str, query: str = "SELECT * LIMIT 5") -> 
 
     return pd.DataFrame(response.json())
 
+
+def filtrar_enteros(df: pd.DataFrame, columna: str) -> pd.DataFrame:
+    """
+    Dado un DataFrame y una columna, devuelve el DataFrame modificado,
+    conservando solamente las filas en las que esta columna tiene un número entero (en cualquier formato).
+    La columna de entrada pasará a tener formato int.
+    """
+
+    # Comprobar que el DataFrame contiene la columna
+    if columna not in df.columns:
+        raise ValueError(f"La columna '{columna}' no existe en el DataFrame")
+
+    # Convertir a numérico; los valores no válidos pasan a NaN
+    valores = pd.to_numeric(df[columna], errors="coerce")
+
+    # Conservar únicamente los valores enteros
+    mascara = valores.notna() & (valores % 1 == 0)
+
+    # Filtrar las filas y convertir la columna a int
+    df = df.loc[mascara].copy()
+    df[columna] = valores.loc[mascara].astype(int)
+
+    return df
