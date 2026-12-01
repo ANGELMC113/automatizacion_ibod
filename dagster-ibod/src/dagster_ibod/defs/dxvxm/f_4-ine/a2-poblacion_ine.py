@@ -17,6 +17,37 @@ from .utils_ine import *
 CODIGO_TABLA = "56945"
 MAX_WORKERS = 4
 
+SEXOS = ["Hombres", "Mujeres"]
+
+
+@dg.asset(
+    tags={
+        "proyecto": "generico",
+        "codigo": "f_4_d_1_4",
+        "idioma": "esp",
+    },
+    metadata={
+        "exportar_csv": False
+    }
+)
+def codigos_provincias_ine(context: dg.AssetExecutionContext) -> dg.Output:
+    """
+    Descarga de los códigos y nombres de provincia del INE.
+    Si falla, devuelve una versión antigua.
+    """
+    CODIGO_GRUPO = "113389"
+
+    try:
+        # Extraer códigos de provincia
+        df = valores_grupostabla(CODIGO_TABLA, CODIGO_GRUPO)[["Nombre", "Codigo"]] \
+            .rename(columns={"Codigo": COD_PROV})
+
+        return exportar(context, df)
+
+    except Exception as error:
+        return version_antigua(context, error)
+
+
 @dg.asset(
     tags={
         "proyecto": "generico",
@@ -147,10 +178,12 @@ def poblacion_menores_provincias(context: dg.AssetExecutionContext) -> dg.Output
         "idioma": "esp",
     },
 )
-def poblacion_provincias(
+def poblacion_provincias_ine(
     context: dg.AssetExecutionContext,
     poblacion_totales_provincias,
-    poblacion_menores_provincias
+    poblacion_menores_provincias,
+    codigos_provincias_ine,
+    ccaa_prov_muni
 ) -> dg.Output:
     """
     Población por provincia, sexo y 2 grupos de edad.
@@ -165,18 +198,12 @@ def poblacion_provincias(
     df["Valor"] = df["Valor"].astype(int)
         # No permite NaNs
 
-    CODIGO_GRUPO = "113389"
-
-    # Extraer códigos de provincia
-    df_prov = valores_grupostabla(CODIGO_TABLA, CODIGO_GRUPO)[["Nombre", "Codigo"]] \
-        .rename(columns={"Codigo": COD_PROV})
-
     # Sustituir columna "Nombre" por "Provincia" y "Sexo"
 
     # 1. Provincia
 
     # Diccionario provincia -> nombre
-    provincias = df_prov["Nombre"].tolist()
+    provincias = codigos_provincias_ine["Nombre"].tolist()
 
     # Ordenar por longitud descendente para evitar coincidencias parciales
     provincias = sorted(provincias, key=len, reverse=True)
@@ -189,8 +216,6 @@ def poblacion_provincias(
         .str.extract(patron, expand=False)
     )
 
-    SEXOS = ["Hombres", "Mujeres"]
-
     patron_sexo = r"\b(" + "|".join(SEXOS) + r")\b"
 
     df["Sexo"] = (
@@ -200,5 +225,74 @@ def poblacion_provincias(
     )
 
     df.drop(columns="Nombre", inplace=True)
+
+    # Incorporar código de provincia ------------------------------
+    df = df.merge(
+        codigos_provincias_ine[["Nombre", COD_PROV]],
+        left_on=PROV,
+        right_on="Nombre",
+        how="left"
+    ).drop(columns=["Provincia", "Nombre"])
+
+    df[COD_PROV] = df[COD_PROV].astype(int)
+
+    # Comprobar que todas las filas tienen código
+    assert not df[COD_PROV].isna().any(), f"Hay valores NaN en la columna {COD_PROV}"
+
+    # Suma de los menores ------------------------------
+
+    # 1. Mantener todas las edades
+    df_total = df[df["Edades"] == "Todas las edades"].copy()
+
+    # 2. Agrupar y sumar menores
+    df_menores = (
+        df[df["Edades"] != "Todas las edades"]
+        .groupby(
+            [ANYO, "Sexo", COD_PROV],
+            as_index=False
+        )["Valor"]
+        .sum()
+    )
+
+    df_menores["Edades"] = "Menores"
+
+    # 3. Concatenar
+    df = pd.concat(
+        [df_total, df_menores],
+        ignore_index=True
+    )
+
+    # Comprobar categorías
+    expected_categories = {
+        "Edades": {"Todas las edades", "Menores"},
+        "Sexo": {"Total", "Hombres", "Mujeres"}
+    }
+    for col, expected in expected_categories.items():
+        assert set(df[col].unique()) == expected, (
+            f"Unexpected categories in {col}: {df[col].unique()}"
+        )
+
+    # Estandarizar CCAA ------------------------------
+
+    # Obtener la correspondencia única entre provincias y CCAA desde el IGN
+    ccaa_prov_muni = ccaa_prov_muni[[CCAA, COD_CCAA, PROV, COD_PROV]].drop_duplicates()
+
+    # Unir con el dataframe de población
+    df = df.merge(
+        ccaa_prov_muni,
+        on=COD_PROV,
+        how='left'
+    )
+
+    # Reordenar las columnas
+    df = df[
+        [ANYO, 'Valor', 'Edades', 'Sexo',
+        COD_CCAA, CCAA,
+        COD_PROV, PROV]
+    ]
+
+    df[COD_CCAA] = df[COD_CCAA].fillna(0).astype(int)
+    df.fillna("TOTAL", inplace=True)
+    df.sort_values(by=[ANYO, COD_CCAA, COD_PROV, "Edades", "Sexo"], inplace=True)
 
     return exportar(context, df)

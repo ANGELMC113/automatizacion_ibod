@@ -253,8 +253,11 @@ def exportar(
     context: dg.AssetExecutionContext,
     df: pd.DataFrame,
     output_name: Optional[str] = None,
+    fix_types: bool = True
 ) -> dg.Output:
     """Exportar el data_frame de acuerdo con los metadatos del asset. Devuelve un dg.Output.
+
+    Si fix_types no es False, convierte las columnas numéricas de str a float o int (conservando NaNs).
 
     Metadatos opcionales que se utilizan:
     - exportar_csv
@@ -300,6 +303,16 @@ def exportar(
 
     # if (nombre_ckan is None) != (dataset_ckan is None):
     #     print("Entre nombre_ckan y dataset_ckan, solo se ha proporcionado una de las dos. Ignorando (no se sube al CKAN)")
+
+    # Arreglar tipos
+    if fix_types:
+        df = df.copy() # Evitamos cambiar el df original (necesario para dg.multiasset)
+
+        for col in df.select_dtypes(include="object").columns:
+            numeric = pd.to_numeric(df[col], errors="coerce")
+
+            if numeric.notna().equals(df[col].notna()):
+                df[col] = numeric
 
     if exportar_csv:
         # Guardar a CSV

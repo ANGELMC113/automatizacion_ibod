@@ -386,6 +386,78 @@ def dataset_feminicidios_denuncias_vs_total_cat(context: dg.AssetExecutionContex
     return exportar(context, df_combo)
 
 
+@dg.asset(
+    tags={
+        "proyecto": "espanya",
+        "codigo": "v_1_4_1",
+        "idioma": "esp",
+    },
+)
+def dataset_victimas_vg_por_millon_mujeres(
+    context: dg.AssetExecutionContext,
+    dataset_feminicidios,
+    geometrias_ccaa,
+    poblacion_provincias_ine
+) -> dg.Output:
+    """
+    Víctimas mortales por VdG por millón de mujeres.
+    """
+    # Seleccionar columnas
+
+    # Filtrar población ------------------------------
+
+    ultimo_anyo = poblacion_provincias_ine[ANYO].max()
+    nombre_columna_mujeres = f"Mujeres en {ultimo_anyo}"
+
+    # Seleccionar y renombrar columnas
+    df_poblacion = poblacion_provincias_ine[[ANYO, "Valor", "Edades", "Sexo", CCAA, COD_CCAA]] \
+        .rename(columns={"Valor": nombre_columna_mujeres})
+    del poblacion_provincias_ine
+
+    # Filtrar filas
+    df_poblacion = df_poblacion[
+        (df_poblacion[ANYO] == ultimo_anyo) 
+        & (df_poblacion["Edades"] == "Todas las edades")
+        & (df_poblacion["Sexo"] == "Mujeres")
+    ].drop(columns=[ANYO, "Edades", "Sexo"])
+
+    # Agrupar por CCAA
+    df_poblacion = df_poblacion.groupby([CCAA, COD_CCAA]).sum().reset_index()
+
+    # Filtrar feminicidios ------------------------------
+
+    # Seleccionar columnas
+    df = dataset_feminicidios[[ANYO, CCAA, COD_CCAA, "Feminicidios pareja o expareja"]]
+
+    # Filtrar filas
+    df = df[
+        df[ANYO] >= 2008
+    ].drop(columns=ANYO)
+
+    # Agrupar por año y CCAA
+    df = df.groupby([CCAA, COD_CCAA]).sum().reset_index()
+
+    context.log.warning(f"{df.dtypes}, {geometrias_ccaa.dtypes}")
+    
+    # Juntar información ------------------------------
+
+    df = df.merge(df_poblacion).merge(geometrias_ccaa) \
+        .drop(columns=[COD_CCAA, "nationalcode"]) \
+        .rename(columns={"Feminicidios pareja o expareja": "Total de víctimas mortales"})
+
+    df = df.copy()
+    df["Tasa por millón de mujeres"] = df["Total de víctimas mortales"] / df[nombre_columna_mujeres] * 1e6
+    df = df[[
+        "geometry",
+        CCAA,
+        "Total de víctimas mortales",
+        "Tasa por millón de mujeres",
+        nombre_columna_mujeres
+    ]]
+
+    return exportar(context, df)
+
+
 # Huérfanos ----------------------------------------------------------------------------------------------------
 
 ANYO_INICIO_HUERFANOS = 2013
@@ -428,6 +500,90 @@ def dataset_huerfanos_line_chart(context: dg.AssetExecutionContext, dataset_femi
     df_huerfanos_anyo_ccaa_wide["Media España"] = df_huerfanos_anyo_ccaa_wide.drop(columns=[ANYO]).mean(axis=1)
 
     return exportar(context, df_huerfanos_anyo_ccaa_wide)
+
+
+# Ambos indicadores --------------------------------------------------------------------------------------------
+
+# @dg.asset(
+#     tags={
+#         "proyecto": "espanya",
+#         "codigo": "f_1_d_2",
+#         "idioma": "esp",
+#     },
+# )
+# def ...(context: dg.AssetExecutionContext, dataset_feminicidios) -> dg.Output:
+#     """
+#     Huérfanos por CCAA y año.
+#     """
+
+#     return exportar(context, df)
+
+
+# @dg.asset(
+#     tags={
+#         "proyecto": "espanya",
+#         "codigo": "v_6_4_2",
+#         "idioma": "esp",
+#     },
+# )
+# def ...(context: dg.AssetExecutionContext, dataset_feminicidios) -> dg.Output:
+#     """
+#     
+#     """
+
+#     return exportar(context, df)
+
+
+@dg.asset(
+    tags={
+        "proyecto": "espanya",
+        "codigo": "v_6_4_1",
+        "idioma": "esp",
+    },
+)
+def tasa_huerf_x_feminicidio_ccaa(
+    context: dg.AssetExecutionContext,
+    dataset_feminicidios,
+    geometrias_ccaa
+) -> dg.Output:
+    """
+    Feminicidios y huéfanos acumulados y tasa, por CCAA.
+    """
+    # Seleccionar y renombrar columnas
+    df = dataset_feminicidios[[
+        CCAA, COD_CCAA, ANYO, 
+        "Feminicidios pareja o expareja", "Huérfanas y huérfanos menores de edad -1-"
+    ]].rename(columns={
+        "Feminicidios pareja o expareja": "Mujeres asesinadas (2013-2025)",
+        "Huérfanas y huérfanos menores de edad -1-": "Huérfanas por violencia machista (2013-2025)"
+    })
+    del dataset_feminicidios
+
+    # Filtrar filas y seleccionar columnas
+    df = df[df[ANYO] >= ANYO_INICIO_HUERFANOS] \
+        .drop(columns=ANYO)
+
+    # Agrupar por CCAA
+    df = df.groupby([CCAA, COD_CCAA]).sum().reset_index()
+
+    # Calcular tasa
+    df["Huérfanas X Mujeres asesinadas"] = (
+        df["Huérfanas por violencia machista (2013-2025)"] / df["Mujeres asesinadas (2013-2025)"]
+    )
+
+    # Añadir geometría
+    df = df.merge(geometrias_ccaa[[COD_CCAA, "geometry"]])
+
+    # Seleccionar y reordenar columnas
+    df = df[[
+        "geometry",
+        CCAA,
+        "Mujeres asesinadas (2013-2025)",
+        "Huérfanas por violencia machista (2013-2025)",
+        "Huérfanas X Mujeres asesinadas"
+    ]]
+
+    return exportar(context, df)
 
 
 # Lleida -------------------------------------------------------------------------------------------------------
