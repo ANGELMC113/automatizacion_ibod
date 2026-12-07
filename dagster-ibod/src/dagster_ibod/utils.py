@@ -5,15 +5,21 @@
     # python -m dagster_ibod.src.dagster_ibod.utils
 
 import dagster as dg
+import duckdb
 import hashlib
 import pandas as pd
+import re
+import unicodedata
 
-from collections.abc import Generator, Mapping
+from collections.abc import Mapping
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Optional
 
-from .config import *
+from dagster_ibod.catalogo_ccaa import CATALOGO_CCAA
+from dagster_ibod.columns import *
+from dagster_ibod.config import CKAN, CKAN_URL, NUMERO_MAXIMO_FILAS_MUESTRA, PATH_DATA
 
 
 # Formato ______________________________________________________________________________________________________
@@ -63,6 +69,9 @@ Se recomienda mirar el archivo assets_feminicidios para ver cómo se definen los
 class VersionAntiguaNoEncontradaError(FileNotFoundError):
     """No existe ninguna versión CSV anterior para el asset."""
 
+class SchemaMappingError(ValueError):
+    """Se lanza cuando no se puede resolver el esquema de salida exigido."""
+
 
 # Funciones auxiliares _________________________________________________________________________________________
 
@@ -77,13 +86,7 @@ def timestamp_YYYYMMDD_hhmmss() -> str:
 def dataframe_hash(df: pd.DataFrame) -> str:
     """
     Genera un hash para un DataFrame.
-    Se puede usar como versión, pero hay riesgo de colisión
-    (2 DataFrames diferentes pueden llegar a tener el mismo hash).
     """
-    # Lo importante de este hash es que si se da el mismo DataFrame, se de el mismo hash, para
-        # no marcar como desincronizados DataFrames que en realidad no han cambiado.
-    # Se asume el riesgo de que se marquen como no sincronizados y en realidad haya habido un cambio.
-
     # Include column names, index and values
     hashed = pd.util.hash_pandas_object(
         df,
@@ -96,7 +99,30 @@ def dataframe_hash(df: pd.DataFrame) -> str:
     return hashlib.sha256(metadata.encode() + hashed).hexdigest()
 
 
-def _get_asset_key(
+def file_hash(path: Path) -> str:
+    """
+    Genera el hash sha256 del archivo.
+    Se puede usar como versión, aunque haya riesgo de colisión
+    (2 archivos diferentes pueden llegar a tener el mismo hash).
+    """
+    # Lo importante de este hash es que si se da el mismo archivo, se de el mismo hash, para
+            # no marcar como desincronizados assets que en realidad no han cambiado.
+        # Se asume el riesgo de que se marquen como no sincronizados y en realidad haya habido un cambio.
+
+    # Detalle positivo: si un usuario cambia algo en los datos, el hash cambia.
+        # TODO: ver cómo aprovechar esto
+
+    sha256 = hashlib.sha256()
+
+    # Cálculo por chunks de 1 MB
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            sha256.update(chunk)
+
+    return sha256.hexdigest()
+
+
+def get_asset_key(
     context: dg.AssetExecutionContext,
     output_name: Optional[str] = None,
 ) -> dg.AssetKey:
@@ -110,38 +136,181 @@ def _get_asset_key(
     )
 
 
-def _enriched_output(
+# Traducción ___________________________________________________________________________________________________
+
+TRADUCTOR_ESP_CAT: dict[str, str] = {
+    **{datos["ESP"]: datos["CAT"] for datos in CATALOGO_CCAA.values()},
+
+    # Literales adicionales cuando no hay código o vienen de otras fuentes/columnas
+    "España": "Espanya",
+
+    # Columnas estándar
+    ANYO: ANYO_CAT,
+
+    CCAA: CCAA_CAT,
+    PROV: PROV_CAT,
+    MUNI: MUNI_CAT,
+    PJUD: PJUD_CAT,
+
+    COD_CCAA: COD_CCAA_CAT,
+    COD_PROV: COD_PROV_CAT,
+    COD_MUNI: COD_MUNI_CAT,
+    COD_PJUD: COD_PJUD_CAT,
+}
+
+
+# CKAN _________________________________________________________________________________________________________
+
+def _gestionar_ckan(
     context: dg.AssetExecutionContext,
-    df: pd.DataFrame, 
+    path: Path,
     output_name: Optional[str] = None,
-    csv_path: Optional[Path] = None,
+) -> None:
+    """Gestiona la subida al CKAN de acuerdo con los metadatos del asset
+    definido mediante context y output_name.
+    
+    Metadatos que se utilizan:
+    - dataset_ckan
+    - nombre_ckan
+    - descripcion_ckan
+    - copia_seguridad_ckan
+    
+    - Si dataset_ckan no se especifica, no se publica nada.
+    - Si dataset_ckan se especifica, pero el nombre o a la descripción no, salta un error.
+    - Si se dan dataset_ckan y nombre_ckan, se sube al CKAN. Si se da uno pero no el otro, salta un error.
+    - Si copia_seguridad_ckan = False, no se hace la copia de seguridad del resource.
+
+    - Todos los metadatos son opcionales, pero dataset_ckan y nombre_ckan son un "todo o nada".
+
+    La publicación en el CKAN consiste en 2 pasos:
+    
+        1. Reemplazar el resource con el mismo nombre por los nuevos datos.
+    
+        2. Crear una copia de esta exportación con este timestamp (solo si copia_seguridad_ckan es True)
+    """
+    # TODO: asegurar que cuando descripcion_ckan es None, no causa problemas en la subida
+
+    asset_key = get_asset_key(context, output_name)
+
+    # Obtener metadatos definidos en AssetOut o en el asset
+    metadata = context.assets_def.metadata_by_key[asset_key]
+    
+    dataset_ckan = metadata.get("dataset_ckan")
+    nombre_ckan = metadata.get("nombre_ckan")
+    descripcion_ckan = metadata.get("descripcion_ckan")
+    copia_seguridad_ckan = metadata.get("copia_seguridad_ckan", True)
+
+    if nombre_ckan is None and dataset_ckan is None:
+        return
+
+    if (nombre_ckan is None) != (dataset_ckan is None):
+        print(
+            "Entre nombre_ckan y dataset_ckan, solo se ha proporcionado una de las dos. "
+            "Ignorando (no se sube al CKAN)"
+        )
+        return
+
+    if not isinstance(copia_seguridad_ckan, bool):
+        print("Valor inesperado para el metadato copia_seguridad_ckan. Ignorando (se hace copia de seguridad).")
+        copia_seguridad_ckan = True
+
+    # 1. Reemplazo inplace (o creación si no existe)
+
+    # Obtener el dataset y sus recursos
+    dataset = CKAN.action.package_show(id=dataset_ckan)
+
+    # Buscar el recurso existente por nombre
+    recurso = next(
+        (
+            r for r in dataset["resources"]
+            if r["name"] == nombre_ckan
+        ),
+        None,
+    )
+
+    with path.open("rb") as f:
+        if recurso:
+            # Actualizar recurso existente (inplace)
+            CKAN.action.resource_patch(
+                id=recurso["id"],
+                name=nombre_ckan,
+                upload=f,
+                description=descripcion_ckan,
+                last_modified=datetime.now(timezone.utc).isoformat(),
+            )
+        else:
+            # Crear recurso si todavía no existe
+            CKAN.action.resource_create(
+                package_id=dataset_ckan,
+                name=nombre_ckan,
+                upload=f,
+                description=descripcion_ckan,
+            )
+
+    
+    if copia_seguridad_ckan:
+
+        # 2. Crear copia de seguridad
+        with path.open("rb") as f:
+            CKAN.action.resource_create(
+                package_id=dataset_ckan,
+                name=f"{nombre_ckan} - {timestamp_YYYYMMDD_hhmmss()}",
+                upload=f,
+                description=descripcion_ckan,
+            )
+
+
+# Contrato con el Dagster ______________________________________________________________________________________
+
+def _get_sample(path: Path) -> str:
+    """Obtiene una muestra del dataset en formato Markdown."""
+    with duckdb.connect() as conn:
+        df_sample = conn.execute(
+            """
+            SELECT *
+            FROM read_csv_auto(?, all_varchar=true)
+            LIMIT ?
+            """,
+            [str(path), NUMERO_MAXIMO_FILAS_MUESTRA],
+        ).df()
+
+    if "geometry" in df_sample.columns:
+        df_sample["geometry"] = "<geometría>"
+
+    return df_sample.to_markdown(index=False)
+
+
+def enriched_output(
+    context: dg.AssetExecutionContext,
+    path: Path,
+    output_name: Optional[str] = None,
     metadata_extra: Optional[Mapping] = None,
     **kwargs
 ) -> dg.Output:
-    """Devuelve un dg.Output con:
-    - El DataFrame proporcionado
+    """Gestiona el output y llama a _gestionar_ckan (donde se decide si subir o no el dataset).    
+
+    Devuelve un dg.Output con:
+    - El path apuntando al dataset guardado o al válido más reciente
     - Su hash como data_version
     - Los tags como metadata
-    - Una muestra del DataFrame en metadata
+    - Una muestra del dataset en metadata
     """
 
-    asset_key = _get_asset_key(context, output_name)
+    _gestionar_ckan(context, path, output_name)
 
-    # Obtener tags definidos en AssetOut o en el asset
+    asset_key = get_asset_key(context, output_name)
+
+    # Obtener tags y metadatos definidos en AssetOut o en el asset
     tags = context.assets_def.tags_by_key[asset_key]
-
     code_metadata = context.assets_def.metadata_by_key[asset_key]
 
     # Añadir metadatos
     metadata = {
         **code_metadata,
-        "muestra": dg.MetadataValue.md(df.head(NUMERO_MAXIMO_FILAS_MUESTRA).to_markdown()),
+        "muestra": dg.MetadataValue.md(_get_sample(path)),
         "tags": dg.MetadataValue.json(tags),
+        "ruta": str(path)
     }
-
-    # Añadir path
-    if csv_path is not None:
-        metadata["ruta_csv"] = str(csv_path)
 
     # Añadir URL
     dataset_ckan = code_metadata.get("dataset_ckan")
@@ -153,8 +322,8 @@ def _enriched_output(
         metadata.update(metadata_extra)
 
     output_kwargs = {
-        "value": df,
-        "data_version": dg.DataVersion(dataframe_hash(df)),
+        "value": path,
+        "data_version": dg.DataVersion(file_hash(path)),
         "metadata": metadata,
         **kwargs,
     }
@@ -165,7 +334,7 @@ def _enriched_output(
     return dg.Output(**output_kwargs)
 
 
-# Generación y subida de archivos ______________________________________________________________________________
+# Paths y versiones ____________________________________________________________________________________________
 
 def _get_csv_folder(
     context: dg.AssetExecutionContext,
@@ -175,7 +344,7 @@ def _get_csv_folder(
     Devuelve la carpeta CSV correspondiente al asset.
     No crea la carpeta.
     """
-    asset_key = _get_asset_key(context, output_name)
+    asset_key = get_asset_key(context, output_name)
 
     # Obtener tags definidos en AssetOut o en el asset
     tags = context.assets_def.tags_by_key[asset_key]
@@ -211,15 +380,15 @@ def _get_csv_folder(
         # Esto permite que una key sea una lista en lugar de un str
 
     # Construir identificador
-    identificador = f"{ambito}-{proyecto}-{codigo}-{idioma}"
-        # TODO: decidir si añadimos "nombre" (el nombre de la función en Python)
+    identificador = f"{ambito}-{proyecto}-{codigo}-{idioma}-{nombre}"
+        # TODO: decidir si dejamos "nombre" (el nombre de la función en Python)
         # TODO: decidir cómo organizar las salidas
     folder = PATH_DATA / ambito / "output" / identificador
 
     return folder
 
 
-def _get_csv_path(
+def get_csv_path(
     context: dg.AssetExecutionContext,
     output_name: Optional[str] = None,
 ) -> Path:
@@ -249,164 +418,14 @@ def _get_csv_path(
     return folder / filename
 
 
-def exportar(
+def buscar_version_mas_reciente(
     context: dg.AssetExecutionContext,
-    df: pd.DataFrame,
     output_name: Optional[str] = None,
-    fix_types: bool = True
-) -> dg.Output:
-    """Exportar el data_frame de acuerdo con los metadatos del asset. Devuelve un dg.Output.
-
-    Si fix_types no es False, convierte las columnas numéricas de str a float o int (conservando NaNs).
-
-    Metadatos opcionales que se utilizan:
-    - exportar_csv
-    - nombre_ckan
-    - descripcion_ckan
-    - copia_seguridad_ckan
-    
-    - Si exportar_csv = False, no se exporta. Se ignoran el resto de metadatos.
-    - Si se dan dataset_ckan y nombre_ckan, se sube al CKAN. Si se da uno pero no el otro, salta un error.
-    - Si copia_seguridad_ckan = False, no se hace la copia de seguridad del resource.
-    
-    - Todos los metadatos son opcionales, pero nombre y descripción son un "todo o nada".
-    
-    El data_frame se exporta sin índice y separado por tabulador
-    (en formato TSV, pero muchas veces se nombra CSV).
-
-    La publicación en el CKAN consiste en 2 pasos:
-
-    1. Reemplazar el resource con el mismo nombre por los nuevos datos.
-
-    2. Crear una copia de esta exportación con este timestamp (solo si copia_seguridad_ckan es True)
+) -> Path:
     """
-
-    asset_key = _get_asset_key(context, output_name)
-
-    # Obtener metadatos definidos en AssetOut o en el asset
-    metadata = context.assets_def.metadata_by_key[asset_key]
-
-    exportar_csv = metadata.get("exportar_csv", True)
-    copia_seguridad_ckan = metadata.get("copia_seguridad_ckan", True)
-
-    dataset_ckan = metadata.get("dataset_ckan")
-    nombre_ckan = metadata.get("nombre_ckan")
-    descripcion_ckan = metadata.get("descripcion_ckan")
-
-    if not isinstance(exportar_csv, bool):
-        print("Valor inesperado para el metadato exportar_csv. Ignorando (se exporta a CSV).")
-        exportar_csv = True
-
-    # if not isinstance(copia_seguridad_ckan, bool):
-    #     print("Valor inesperado para el metadato copia_seguridad_ckan. Ignorando (se hace copia de seguridad).")
-    #     copia_seguridad_ckan = True
-
-    # if (nombre_ckan is None) != (dataset_ckan is None):
-    #     print("Entre nombre_ckan y dataset_ckan, solo se ha proporcionado una de las dos. Ignorando (no se sube al CKAN)")
-
-    # Arreglar tipos
-    if fix_types:
-        df = df.copy() # Evitamos cambiar el df original (necesario para dg.multiasset)
-
-        for col in df.select_dtypes(include="object").columns:
-            numeric = pd.to_numeric(df[col], errors="coerce")
-
-            if numeric.notna().equals(df[col].notna()):
-                df[col] = numeric
-
-    if exportar_csv:
-        # Guardar a CSV
-        path = _get_csv_path(context, output_name)
-        df.to_csv(
-            path,
-            index=False,
-            sep="\t",
-            encoding="latin1",
-            decimal=',',
-            float_format='%.2f'
-        )
-            # Nota: Flourish no lee correctamente ";". Si se usa tabulador, se debe usar la extensión .tsv.
-                # Quizás esto solo le ocurre a plantillas con versiones viejas.
-
-        # if nombre_ckan is not None and dataset_ckan is not None:
-
-        #     # Subir al CKAN
-
-        #     # 1. Reemplazo inplace (o creación si no existe)
-
-        #     # Obtener el dataset y sus recursos
-        #     dataset = CKAN.action.package_show(id=dataset_ckan)
-
-        #     # Buscar el recurso existente por nombre
-        #     recurso = next(
-        #         (
-        #             r for r in dataset["resources"]
-        #             if r["name"] == nombre_ckan
-        #         ),
-        #         None
-        #     )
-
-        #     if recurso:
-        #         # Actualizar recurso existente (inplace)
-        #         with open(path, "rb") as f:
-        #             CKAN.action.resource_patch(
-        #                 id=recurso["id"],
-        #                 name=nombre_ckan,
-        #                 upload=f,
-        #                 description=descripcion_ckan,
-        #                 last_modified=datetime.now(timezone.utc).isoformat(),
-        #             )
-
-        #     else:
-        #         # Crear recurso si todavía no existe
-        #         with open(path, "rb") as f:
-        #             CKAN.action.resource_create(
-        #                 package_id=dataset_ckan,
-        #                 name=nombre_ckan,
-        #                 upload=f,
-        #                 description=descripcion_ckan,
-        #             )
-
-        #     if copia_seguridad_ckan:
-
-        #         # 2. Copia de seguridad
-        #         CKAN.action.resource_create(
-        #             package_id=dataset_ckan,
-        #             name=f"{nombre_ckan} - {timestamp_YYYYMMDD_hhmmss()}",
-        #             upload=open(path, 'rb'),
-        #             description=descripcion_ckan,
-        #         )
-
-    return _enriched_output(context, df, output_name, csv_path=path if exportar_csv else None)
-
-
-def exportar_varios(
-    context: dg.AssetExecutionContext,
-    dfs: Mapping[str, pd.DataFrame]
-) -> Generator[dg.Output, None, None]:
-    """Exportar los diversos DataFrames de un contexto."""
-
-    for output_name, df in dfs.items():
-        yield exportar(
-            context=context,
-            df=df,
-            output_name=output_name,
-        )
-
-
-def version_antigua(
-    context: dg.AssetExecutionContext,
-    error: Optional[Exception] = None,
-    output_name: Optional[str] = None,
-) -> dg.Output:
+    Encuentra la versión TSV más reciente del asset definido por context y output_name.
     """
-    Recupera la última versión CSV disponible de un asset.
-
-    Devuelve un dg.Output con los metadatos habituales,
-    sin volver a exportar el CSV.
-    """
-
-    asset_key = _get_asset_key(context, output_name)
+    asset_key = get_asset_key(context, output_name)
     folder = _get_csv_folder(context, output_name)
 
     # Buscar versiones anteriores
@@ -418,49 +437,10 @@ def version_antigua(
             f"para el asset {asset_key}."
         )
 
-    # Recuperar la versión más reciente
-    path = archivos[0]
-
-    # Guardar waning
-    if error is not None:
-        context.log.warning(
-            f"El asset {asset_key} ha encontrado errores.\n"
-            f"Se utilizará una versión antigua: {path.name}\n"
-            f"Error encontrado: {error!r}"
-        )
-    
-    df = pd.read_csv(path, sep="\t", encoding="latin1", decimal=',')
-
-    return _enriched_output(
-        context,
-        df,
-        output_name,
-        path,
-        metadata_extra={
-            "version_antigua": True,
-        },
-    )
+    return archivos[0]
 
 
-def versiones_antiguas(
-    context: dg.AssetExecutionContext,
-    error: Optional[Exception]
-) -> Generator[dg.Output, None, None]:
-    """
-    Recupera las últimas versiones CSV de varios outputs.
-
-    Permite utilizar:
-        yield from versiones_antiguas(context, [...])
-    """
-    output_names = sorted(context.op_execution_context.selected_output_names)
-
-    for output_name in output_names:
-        yield version_antigua(
-            context,
-            error=error,
-            output_name=output_name,
-        )
-
+# Checks _______________________________________________________________________________________________________
 
 def comprobar_esquema(
     df: pd.DataFrame,
@@ -494,11 +474,12 @@ def comprobar_esquema(
     modos_validos = {"contiene", "coincide", "estricto"}
 
     # Comprobar modos
+    msg2 = 'El modo puede ser "contiene", "coincide" o "estricto".'
     if modo_filas not in modos_validos:
-        raise SyntaxError(f'Modo de filas no válido: {modo_filas}. El modo puede ser "contiene", "coincide" o "estricto".')
+        raise SyntaxError(f'Modo de filas no válido: {modo_filas}. {msg2}')
 
     if modo_columnas not in modos_validos:
-        raise SyntaxError(f'Modo de columnas no válido: {modo_columnas}. El modo puede ser "contiene", "coincide" o "estricto".')
+        raise SyntaxError(f'Modo de columnas no válido: {modo_columnas}. {msg2}')
 
     # Caso sin sentido
     if all((modo_columnas != "contiene", columnas is None, modo_filas != "contiene", filas is None)):
@@ -539,3 +520,95 @@ def comprobar_esquema(
         elif modo_filas == "contiene":
             if not esperadas.isin(df.index).all():
                 raise ValueError("Faltan filas en el DataFrame.")
+
+
+# Intervalos temporales ________________________________________________________________________________________
+
+def obtener_intervalo_anual(fecha_inicio, fecha_fin) -> tuple[int, int]:
+    """
+    Devuelve los años completos contenidos en un intervalo de fechas.
+    """
+    anyo_inicio = fecha_inicio.year
+    anyo_fin = fecha_fin.year
+
+    if fecha_inicio > fecha_fin:
+        raise ValueError("La fecha inicial es posterior a la fecha final.")
+
+    if fecha_inicio != pd.Timestamp(anyo_inicio, 1, 1):
+        anyo_inicio += 1
+
+    if fecha_fin != pd.Timestamp(anyo_fin, 12, 31):
+        anyo_fin -= 1
+
+    return anyo_inicio, anyo_fin
+
+
+# Comparación de texto _________________________________________________________________________________________
+
+def text_similarity(a: str, b: str) -> float:
+    """Calcula la similitud textual (0.0 a 1.0) entre dos nombres tras normalizarlos."""
+    na, nb = normalize_key(a), normalize_key(b)
+    # Atajo para evitar cómputo extra si ya son idénticos tras normalizar
+    if na == nb:
+        return 1.0
+    # Ratio de similitud de secuencias basado en SequenceMatcher
+    return SequenceMatcher(None, na, nb).ratio()
+
+
+# Normalización de columnas ____________________________________________________________________________________
+
+def normalize_text(
+    text: str,
+    *,
+    strip: bool = True,
+    camel_to_snake: bool = False,
+    remove_accents: bool = False,
+    lowercase: bool = True,
+    alnum_underscores: bool = False,
+) -> str:
+    """
+    Normaliza una cadena aplicando cada paso activado en orden:
+    1. `strip`: recorta espacios en blanco de los extremos.
+    2. `camel_to_snake`: separa transiciones camelCase / PascalCase con '_'.
+    3. `remove_accents`: elimina tildes y diacríticos mediante NFKD.
+    4. `lowercase`: convierte el texto a minúsculas.
+    5. `alnum_underscores`: sustituye caracteres no alfanuméricos por '_' y recorta '_' extremos.
+
+    Args:
+        text: Cadena o valor de entrada a normalizar.
+        un booleano para cada paso
+
+    Returns:
+        Cadena de texto normalizada.
+    """
+    value = str(text)
+
+    if strip:
+        value = value.strip()
+
+    if camel_to_snake:
+        value = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
+
+    if remove_accents:
+        value = unicodedata.normalize("NFKD", value)
+        value = "".join(ch for ch in value if not unicodedata.combining(ch))
+
+    if lowercase:
+        value = value.lower()
+
+    if alnum_underscores:
+        value = re.sub(r"[^a-z0-9]+", "_", value).strip("_")
+
+    return value
+
+
+def normalize_key(text: str) -> str:
+    """Normalización estándar para comparar nombres de columnas y alias."""
+    return normalize_text(
+        text,
+        strip=True,
+        camel_to_snake=True,
+        remove_accents=True,
+        lowercase=True,        
+        alnum_underscores=True,
+    )

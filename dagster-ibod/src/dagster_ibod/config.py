@@ -1,6 +1,7 @@
 # config.py
 
 import dagster as dg
+import pandas as pd
 
 from datetime import timedelta
 from ckanapi import RemoteCKAN
@@ -11,7 +12,9 @@ from pathlib import Path
 
 # Configuración de la automatización ___________________________________________________________________________
 
-load_dotenv("../../.env")
+# Asumiendo que buscamos dagster-ibod/.env
+ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=ENV_PATH)
 
 """
 Cada año, se debe:
@@ -31,7 +34,15 @@ El año objetivo se utiliza de una forma diferente según el dataset.
 - Para otros datasets, colo se cogen los datos correspondientes al año objetivo.
 """
 
-ANYO_OBJETIVO = getenv("ANYO_OBJETIVO", "2025")
+FECHA_INICIO_ACTUALIZACION = pd.Timestamp(getenv("FECHA_INICIO_ACTUALIZACION"))
+FECHA_FIN_ACTUALIZACION = pd.Timestamp(getenv("FECHA_FIN_ACTUALIZACION"))
+
+assert FECHA_INICIO_ACTUALIZACION <= FECHA_FIN_ACTUALIZACION, (
+    "La fecha inicial de descarga no puede ser posterior a la fecha final. "
+    f"Inicio: {FECHA_INICIO_ACTUALIZACION} "
+    f"Fin: {FECHA_FIN_ACTUALIZACION} "
+)
+
 CARPETA_INPUT_OBJETIVO = getenv("CARPETA_INPUT_OBJETIVO", "tests")
 
 
@@ -69,7 +80,7 @@ archivo defs.yaml que asigne la etiqueta "proyecto" correcta a todos los assets.
 
 # dxvxd
 PATH_DATA_DXVXD_INPUT = Path(PATH_DATA / "dxvxd" / "input" / CARPETA_INPUT_OBJETIVO)
-
+PATH_DATA_DXVXD_INPUT_PEMANENTE = Path(PATH_DATA / "dxvxd" / "input" / "permanente")
 
 # Otras
 
@@ -103,35 +114,31 @@ CKAN = RemoteCKAN(
     user_agent=CKAN_USER_AGENT
 )
 
-# Columnas estándar ____________________________________________________________________________________________
-"""
-Nos interesa que estas columnas:
-- Siempre se llamen igual
-- Siempren tengan los mismos valores
-"""
-ANYO = "Año"
-ANYO_CAT = "Any"
-
-CCAA = "Comunidad autónoma"
-CCAA_CAT = "Comunitat autònoma"
-
-PROV = "Provincia"
-PROV_CAT = "Província"
-
-MUNI = "Municipio"
-MUNI_CAT = "Municipi"
-
-COD_CCAA = "Código de comunidad autónoma"
-COD_CCAA_CAT = "Codi de comunitat autònoma"
-
-COD_PROV = "Código de provincia"
-COD_PROV_CAT = "Codi de província"
-
-COD_MUNI = "Código de municipio"
-COD_MUNI_CAT = "Codi de municipi"
-
 
 # Cosas más específicas ________________________________________________________________________________________
+
+SEED = 42
+"""Semilla fija para hacer deterministas todos los algoritmos aleatorios."""
+
+NA_SENTINELS = frozenset({
+    "",
+    "na",
+    "n/a",
+    "nan",
+    "null",
+    "none",
+    "nd",
+    "n/d",
+    "-",
+    "--",
+    "s/d",
+    "s/c",
+})
+"""Strings interpretados como NaNs."""
+
+MAX_WORKERS = 4
+"""Número de hilos máximos para ejecuciones en paralelo."""
+
 
 # Simplificación de los datsets del IGN ------------------------------------------------------------------------
 
@@ -152,6 +159,16 @@ DISTANCIAS = {
 RADIO_CIUDADES_AUTONOMAS = 10
 """Radio en km del círculo que reemplaza las geometrías de las ciudades autónomas
 en los datasets de CCAA y provincia."""
+
+# Schema matching ----------------------------------------------------------------------------------------------
+
+MIN_RATIO_SCHEMA_MATCHING = 0.65
+"""Umbral mínimo de similitud de texto (entre 0.0 y 1.0) 
+exigido en el schema matching para aceptar un candidato."""
+
+N_MUESTRA_TIPOS = 10000
+"""Número máximo de valores no nulos muestreados para 
+inferir y validar el tipo de una columna en el schema matching."""
 
 
 # Debug ________________________________________________________________________________________________________

@@ -1,4 +1,6 @@
 # Dataset fuente: AU Administrative unit
+# f_11
+# d_1
 
 # Dependencias _________________________________________________________________________________________________
 
@@ -10,8 +12,7 @@ import requests
 
 from urllib.parse import urljoin
 
-from ....config import *
-from ....utils import *
+from dagster_ibod.asset_imports import *
 
 
 # Auxiliar _____________________________________________________________________________________________________
@@ -158,7 +159,7 @@ BASE_URL = "https://api-features.ign.es/collections/administrativeunit/items"
 @dg.asset(
     tags={
         "proyecto": "generico",
-        "codigo": "f_11_1_d_1",
+        "codigo": "f_11_d_1_1",
         "idioma": "esp",
     }
 )
@@ -191,7 +192,7 @@ def geometrias_ccaa(context: dg.AssetExecutionContext) -> dg.Output:
             lambda geom: json.dumps(geom.__geo_interface__)
         )
         
-        return exportar(context, df)
+        return exportar_pandas_df(context, df)
 
     except Exception as error:
         return version_antigua(context, error)
@@ -200,7 +201,7 @@ def geometrias_ccaa(context: dg.AssetExecutionContext) -> dg.Output:
 @dg.asset(
     tags={
         "proyecto": "generico",
-        "codigo": "f_11_1_d_2",
+        "codigo": "f_11_d_1_2",
         "idioma": "esp",
     }
 )
@@ -233,7 +234,7 @@ def geometrias_prov(context: dg.AssetExecutionContext) -> dg.Output:
             lambda geom: json.dumps(geom.__geo_interface__)
         )
         
-        return exportar(context, df)
+        return exportar_pandas_df(context, df)
 
     except Exception as error:
         return version_antigua(context, error)
@@ -242,7 +243,7 @@ def geometrias_prov(context: dg.AssetExecutionContext) -> dg.Output:
 @dg.asset(
     tags={
         "proyecto": "generico",
-        "codigo": "f_11_1_d_3",
+        "codigo": "f_11_d_1_3",
         "idioma": "esp",
     }
 )
@@ -275,7 +276,7 @@ def geometrias_muni(context: dg.AssetExecutionContext) -> dg.Output:
             lambda geom: json.dumps(geom.__geo_interface__)
         )
     
-        return exportar(context, df)
+        return exportar_pandas_df(context, df)
     
     except Exception as error:
         return version_antigua(context, error)
@@ -286,7 +287,7 @@ def geometrias_muni(context: dg.AssetExecutionContext) -> dg.Output:
 @dg.asset(
     tags={
         "proyecto": "generico",
-        "codigo": "f_11_1_d_4",
+        "codigo": "f_11_d_1_4",
         "idioma": "esp",
     }
 )
@@ -299,8 +300,14 @@ def ccaa_prov_muni(
     """
     Dataset puente de CCAA, prov y muni.
     Si falla, devuelve una versión antigua.
+    Utiliza para la columna CCAA el catálogo definido en catalogo_ccaa.py
     """
     try:
+        # Cargar datos
+        geometrias_ccaa = tsv_a_pandas_df(geometrias_ccaa)
+        geometrias_prov = tsv_a_pandas_df(geometrias_prov)
+        geometrias_muni = tsv_a_pandas_df(geometrias_muni)
+
         # Crear DataFrame de municipios con códigos auxiliares
 
         df_muni = geometrias_muni.drop(columns="geometry").copy()
@@ -327,8 +334,13 @@ def ccaa_prov_muni(
             .merge(df_ccaa, on=COD_CCAA,how="left")
             .drop(columns=["nationalcode"])
         )[[CCAA, COD_CCAA, PROV, COD_PROV, MUNI, COD_MUNI]]
-        
-        return exportar(context, df_completo)
+
+        # Sustituir nombre de CCAA por el del catálogo en español,
+            # manteniendo el original si no existe
+        ccaa_ign = df_completo[CCAA]
+        df_completo[CCAA] = df_completo[COD_CCAA].map(MAPA_CCAA_ESP).fillna(ccaa_ign)
+
+        return exportar_pandas_df(context, df_completo)
 
     except Exception as error:
         return version_antigua(context, error)

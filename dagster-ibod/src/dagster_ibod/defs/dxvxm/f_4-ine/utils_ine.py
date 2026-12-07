@@ -4,8 +4,11 @@
 import pandas as pd
 import requests
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dateutil.relativedelta import relativedelta
 from typing import Optional
+
+from dagster_ibod.asset_imports import *
 
 
 def grupos_tabla(codigo_tabla: str, det: int = 0) -> pd.DataFrame:
@@ -115,97 +118,130 @@ def datos_tabla(codigo_tabla: str, params: Optional[dict]=None, timeout=180) -> 
     return df
 
 
-# def datos_tabla_auto(
-#     codigo_tabla: str,
-#     params: Optional[dict] = None,
-#     interval_months: int = 12,
-#     timeout: int = 180
-# ) -> pd.DataFrame:
-#     """
-#     Obtiene los datos de una tabla del INE dividiendo automáticamente
-#     el rango de fechas en intervalos para evitar restricciones de volumen.
+def _construir_intervalos(
+    date: str,
+    interval_months: int,
+) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """
+    Construir intervalos para datos_tabla_auto, desmontado el parámetro date.
+    """
+    if ":" not in str(date):
+        raise ValueError("El parámetro 'date' debe tener el formato 'aaaammdd:aaaammdd'.")
 
-#     Parámetros
-#     ----------
-#     codigo_tabla : str
-#         Código de la tabla del INE.
+    fecha_inicio_str, fecha_fin_str = str(date).split(":", maxsplit=1)
+    fecha_inicio = pd.to_datetime(fecha_inicio_str, format="%Y%m%d")
+    fecha_fin = pd.to_datetime(fecha_fin_str, format="%Y%m%d")
 
-#     params : dict, optional
-#         Parámetros de consulta. Debe incluir:
-#             date: "aaaammdd:aaaammdd"
+    if fecha_inicio > fecha_fin:
+        raise ValueError("La fecha inicial no puede ser posterior a la final.")
 
-#         El resto de parámetros se mantienen en todas las peticiones.
+    intervalos: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+    inicio = fecha_inicio
 
-#     interval_months : int, default=12
-#         Número de meses de cada intervalo.
+    while inicio <= fecha_fin:
+        fin = min(
+            inicio + relativedelta(months=interval_months) - pd.Timedelta(days=1),
+            fecha_fin,
+        )
+        intervalos.append((inicio, fin))
+        inicio = fin + pd.Timedelta(days=1)
 
-#     timeout : int, default=180
-#         Tiempo máximo de espera de cada petición.
+    return intervalos
 
-#     Returns
-#     -------
-#     pd.DataFrame
-#         DataFrame con todos los datos concatenados.
-#     """
 
-#     if interval_months < 1:
-#         raise ValueError("interval_months debe ser mayor o igual a 1.")
+def datos_tabla_auto(
+    codigo_tabla: str,
+    intervalos: Optional[list[tuple[pd.Timestamp, pd.Timestamp]]] = None,
+    params: Optional[dict] = None,
+    interval_months: int = 12,
+    timeout: int = 180,
+    max_workers: int = MAX_WORKERS,
+) -> pd.DataFrame:
+    """
+    Obtiene los datos de una tabla del INE dividiendo automáticamente
+    el rango de fechas en intervalos para evitar restricciones de volumen.
 
-#     params = params.copy() if params is not None else {}
+    Acepta una lista de intervalos o usa el parámetro "date" en params.
 
-#     if "date" not in params:
-#         raise ValueError("Es necesario especificar el parámetro 'date'.")
+    Parámetros
+    ----------
+    codigo_tabla : str
+        Código de la tabla del INE.
 
-#     # Extraer fechas inicial y final
-#     fecha_inicio_str, fecha_fin_str = params["date"].split(":")
+    params : dict, optional
+        Parámetros de consulta. Si no se pasa "intervalos", debe incluir:
+            date: "aaaammdd:aaaammdd"
 
-#     fecha_inicio = pd.to_datetime(fecha_inicio_str, format="%Y%m%d")
-#     fecha_fin = pd.to_datetime(fecha_fin_str, format="%Y%m%d")
+        El resto de parámetros se mantienen en todas las peticiones.
 
-#     if fecha_inicio > fecha_fin:
-#         raise ValueError("La fecha inicial no puede ser posterior a la final.")
+    interval_months : int, default=12
+        Número de meses de cada intervalo.
+        Solo se utiliza si no se proporcionan intervalos.
 
-#     resultados = []
+    timeout : int, default=180
+        Tiempo máximo de espera de cada petición.
 
-#     inicio = fecha_inicio
+    Returns
+    -------
+    pd.DataFrame
+        DataFrame con todos los datos concatenados.
+    """
 
-#     while inicio <= fecha_fin:
+    if interval_months < 1:
+        raise ValueError("interval_months debe ser mayor o igual a 1.")
 
-#         # Calcular final del intervalo
-#         fin = min(
-#             inicio + relativedelta(months=interval_months) - pd.Timedelta(days=1),
-#             fecha_fin
-#         )
+    if max_workers < 1:
+        raise ValueError("max_workers debe ser mayor o igual a 1.")
+    
+    params_base = params.copy() if params is not None else {}
 
-#         # Preparar parámetros de esta petición
-#         params_intervalo = params.copy()
-#         params_intervalo["date"] = (
-#             f"{inicio.strftime('%Y%m%d')}:"
-#             f"{fin.strftime('%Y%m%d')}"
-#         )
+    # Si no se pasan intervalos, se usa "date"
+    if intervalos is None:
+        if "date" not in params_base or ":" not in str(params_base["date"]):
+            raise ValueError("Es necesario especificar el parámetro 'date' con formato 'aaaammdd:aaaammdd'.")
+        intervalos = _construir_intervalos(params_base["date"], interval_months)
 
-#         print(f"Descargando {params_intervalo['date']}...")
+    # Si se pasa una lista vacía a intervalos, devolver df vacío
+    if not intervalos:
+        return pd.DataFrame()
+    
+    def _descargar_tramo(tramo: tuple[pd.Timestamp, pd.Timestamp]) -> pd.DataFrame:
+        ini, fin = tramo
+        rango_str = f"{ini.strftime('%Y%m%d')}:{fin.strftime('%Y%m%d')}"
+        print(f"Descargando {rango_str}...")
 
-#         df = datos_tabla(
-#             codigo_tabla,
-#             params=params_intervalo,
-#             timeout=timeout
-#         )
+        params_intervalo = params_base.copy()
+        params_intervalo["date"] = rango_str
 
-#         if not df.empty:
-#             resultados.append(df)
+        return datos_tabla(
+            codigo_tabla,
+            params=params_intervalo,
+            timeout=timeout,
+        )
 
-#         # Siguiente intervalo
-#         inicio = fin + pd.Timedelta(days=1)
+    resultados: list[pd.DataFrame] = []
+    workers = min(max_workers, len(intervalos))
 
-#     if not resultados:
-#         return pd.DataFrame()
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {
+            executor.submit(_descargar_tramo, tramo): tramo
+            for tramo in intervalos
+        }
 
-#     return (
-#         pd.concat(resultados, ignore_index=True)
-#         .drop_duplicates()
-#         .sort_values(
-#             ["COD", "Fecha"],
-#             ignore_index=True
-#         )
-#     )
+        for future in as_completed(futures):
+            tramo = futures[future]
+            # Propaga la excepción para no producir datos incompletos silenciosos
+            df_tramo = future.result()
+            if not df_tramo.empty:
+                resultados.append(df_tramo)
+
+    if not resultados:
+        return pd.DataFrame()
+
+    df_total = pd.concat(resultados, ignore_index=True).drop_duplicates()
+
+    columnas_orden = [c for c in ["COD", "Fecha"] if c in df_total.columns]
+    if columnas_orden:
+        df_total = df_total.sort_values(columnas_orden, ignore_index=True)
+
+    return df_total
