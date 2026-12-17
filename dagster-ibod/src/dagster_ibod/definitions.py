@@ -2,12 +2,12 @@
 
 from pathlib import Path
 
-from dagster import definitions, load_from_defs_folder
+from dagster import Definitions, definitions, load_from_defs_folder
 
-# from .config import *
-# from .utils import *
+from .defs.asset_jobs import ASSET_JOBS_DXVXM
 
 
 @definitions
 def defs():
-    return load_from_defs_folder(path_within_project=Path(__file__).parent)
+    base_defs = load_from_defs_folder(path_within_project=Path(__file__).parent)
+    return Definitions.merge(base_defs, Definitions(jobs=ASSET_JOBS_DXVXM))

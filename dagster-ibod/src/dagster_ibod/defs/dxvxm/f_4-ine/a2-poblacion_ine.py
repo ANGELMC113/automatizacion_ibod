@@ -75,18 +75,12 @@ def _construir_intervalos_poblacion(
 INTERVALOS_POBLACION = _construir_intervalos_poblacion(FECHA_INICIO_ACTUALIZACION, FECHA_FIN_ACTUALIZACION)
 
 
-inicio_esperado, fin_esperado = obtener_intervalo_anual(
-    FECHA_INICIO_ACTUALIZACION,
-    FECHA_FIN_ACTUALIZACION,
-)
-
-
 def _comprobar_poblacion(df: pd.DataFrame) -> None:
     """
     Comprobar que el dataset de población es correcto.
     """
     # Comprobar que se ha descargado los años objetivo
-    anyos_esperados = {str(a) for a in range(inicio_esperado, fin_esperado + 1)}
+    anyos_esperados = {str(a) for a in range(ANYO_INICIO_ACTUALIZACION, ANYO_FIN_ACTUALIZACION + 1)}
     anyos_obtenidos = {str(a) for a in df["Anyo"].dropna().unique()}
     assert anyos_obtenidos == anyos_esperados, (
         f"Se esperaban los años {sorted(anyos_esperados)}, "
@@ -368,15 +362,10 @@ def poblacion_ine_historico(
     """
     Actualizar dataset histórico de población del INE.
     """
-   # Añadir nuevos datos al histrórico
-    df = actualizar_historico(
-        context,
-        poblacion_provincias_ine,
-        columna_temporal=ANYO,
-        frecuencia="Y"
-    )
+    # Añadir nuevos datos al histrórico
+    df = actualizar_historico(context, poblacion_provincias_ine)
 
     # Ordenar
-    df = df.sort_values(COLUMNAS_SALIDA).reset_index(drop=True)
+    df = df.sort_values(COLUMNAS_SALIDA)
 
     return exportar_pandas_df(context, df)

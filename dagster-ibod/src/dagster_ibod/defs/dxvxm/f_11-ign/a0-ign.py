@@ -300,7 +300,7 @@ def ccaa_prov_muni(
     """
     Dataset puente de CCAA, prov y muni.
     Si falla, devuelve una versión antigua.
-    Utiliza para la columna CCAA el catálogo definido en catalogo_ccaa.py
+    Utiliza para la columna CCAA el catálogo definido en catalogo_territorial.py
     """
     try:
         # Cargar datos

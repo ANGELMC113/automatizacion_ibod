@@ -139,6 +139,18 @@ NA_SENTINELS = frozenset({
 MAX_WORKERS = 4
 """Número de hilos máximos para ejecuciones en paralelo."""
 
+UMBRAL_DIFERENCIA_ACTUALIZACION = 0.10
+"""
+Umbral máximo de filas perdidas o valores diferentes tras una actualización
+(en un mismo intervalo de tiempo).
+
+Ejemplo, si es 0.10:
+
+- Si al actualizar un dataset anual, en el 2024, vemos que hay un 10% menos de filas,
+saltará un error y se cancelará la actualización del histórico. Lo mismo sucede si
+un 10% de valores son diferentes.
+"""
+
 
 # Simplificación de los datsets del IGN ------------------------------------------------------------------------
 

@@ -5,10 +5,6 @@
 # Dependencias _________________________________________________________________________________________________
 
 import dagster as dg
-import duckdb
-import pandas as pd
-
-from typing import Generator
 
 from dagster_ibod.asset_imports import *
 from .utils_doc import query_dades_obertes
@@ -54,7 +50,7 @@ CODIGO_PROVINCIA_MEILLA = 52
 
 @dg.asset(
     tags={
-        "proyecto": "espanya",
+        "proyecto": "generico",
         "codigo": "f_5_d_7_2",
         "idioma": "esp",
     },
@@ -101,5 +97,8 @@ def ccaa_prov_pjud(
         .sort_values([COD_PROV, COD_PJUD])
         .reset_index(drop=True)
     )
+
+    # Ordenar valores
+    df.sort_values([COD_CCAA, COD_PROV, COD_PJUD], inplace=True)
 
     return exportar_pandas_df(context, df)

@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-import random
 import pandas as pd
+import random
+
+from dataclasses import dataclass, field
+from typing import Optional
 
 from dagster_ibod.columns import *
 from dagster_ibod.config import SEED
@@ -105,11 +107,80 @@ def _convert_series(
     return s
 
 
+def _mapeo_columna_determinista(
+    df: pd.DataFrame,
+    spec: SimpleColumnSpec,
+    norm_to_source: dict[str, str],
+    used_sources: set[str],
+    converted_by_target: dict[str, pd.Series]
+) -> tuple[Optional[str], Optional[str]]:
+    """
+    Dada la especificación de una columna de salida,
+    intenta encontrar una columna de entrada que encaje **exactamente**
+    con el nombre o los alias de la de salida.
+    
+    Devuelve `matched_src`, `matched_alias` o `None`, `None` si no encuentra mapeo determinista.
+    Si encuentra mapeo, añade la serie convertida al tipo correcto a `converted_by_target`.
+    """
+    matched_src: str | None = None
+    matched_alias: str | None = None
+    
+    for alias in spec.aliases:
+        src = norm_to_source.get(normalize_key(alias))
+
+        # Para toda columna de entrada válida y sin mapear:
+        if src is not None and src not in used_sources:
+
+            # Intentar convertir la serie al tipo necesario
+            converted = _convert_series(df[src], spec)
+
+            # Si la conversión se consigue llevar a cabo corrcetamente:
+            if converted is not None:
+                matched_src = src
+                matched_alias = alias
+                converted_by_target[spec.name] = converted
+                break  # Detiene en el primer alias válido según prioridad declarada
+
+    return matched_src, matched_alias
+
+
+def _mapeo_columna_similitiud(
+    df: pd.DataFrame,
+    spec: SimpleColumnSpec,
+    source_cols: list[str],
+    used_sources: set[str],
+    valid_conversions: dict[tuple[str, str], pd.Series],
+    candidates: list[tuple[float, float, str, str]]
+) -> None:
+    """
+    Dada la especificación de una columna de salida,
+    intenta encontrar las diversas columnas de entrada que
+    **sean similares** al nombre o los alias de la de salida.
+
+    Añade las columnas de entrada candidatas a `candidates`.
+    """
+    # Generador local con semilla fija para que cualquier desempate sea reproducible
+    rng = random.Random(SEED)
+
+    # Compara contra el nombre destino y todos sus alias conocidos
+    target_pool = [spec.name, *spec.aliases]
+    for src in source_cols:
+        if src in used_sources:
+            continue
+        converted = _convert_series(df[src], spec)
+        if converted is None:
+            continue
+        best_score = max(text_similarity(src, t) for t in target_pool)
+        if best_score >= spec.min_ratio:
+            valid_conversions[(spec.name, src)] = converted
+            # Pequeño ajuste (< 1e-6) con `seed` para ordenar empates exactos de forma determinista
+            tie_breaker = rng.uniform(0.0, 1e-6)
+            candidates.append((best_score + tie_breaker, round(best_score, 6), spec.name, src))
+
+
 def resolve_simple_mapping(
     df: pd.DataFrame,
     specs: list[SimpleColumnSpec],
-    *,
-    seed: int = SEED,
 ) -> MappingResult:
     """
     Resuelve el mapeo de columnas de `df` hacia las especificaciones de salida
@@ -139,9 +210,10 @@ def resolve_simple_mapping(
     Raises:
         SchemaMappingError: Si alguna columna de salida en `specs` no obtiene una
             columna de entrada válida.
+
+    Función diseñada por una IA y retocada a mano.
     """
-    # Generador local con semilla fija para que cualquier desempate sea reproducible
-    rng = random.Random(seed)
+    
     source_cols = list(df.columns)
 
     # Índice de nombres normalizados -> columna original (conserva la primera si hay colisión)
@@ -150,27 +222,33 @@ def resolve_simple_mapping(
         norm_to_source.setdefault(normalize_key(col), col)
 
     # Conjuntos/mapas para impedir que una misma columna de entrada o salida se asigne dos veces
+
     used_sources: set[str] = set()
+    """Conjunto de columnas de entrada usadas."""
+
     target_to_source: dict[str, str] = {}
+    """Indica la columna de entrada para una de salida."""
+
     converted_by_target: dict[str, pd.Series] = {}
     audit_log: list[dict[str, object]] = []
 
     # 1. Capa determinista: recorre specs y alias en orden, tomando la 1a coincidencia válida
     unresolved: list[SimpleColumnSpec] = []
+    """Lista de elementos que no se pueden encajar en la capa 1."""
+
+    # Para cada columna de salida:
     for spec in specs:
-        matched_src: str | None = None
-        matched_alias: str | None = None
 
-        for alias in spec.aliases:
-            src = norm_to_source.get(normalize_key(alias))
-            if src is not None and src not in used_sources:
-                converted = _convert_series(df[src], spec)
-                if converted is not None:
-                    matched_src = src
-                    matched_alias = alias
-                    converted_by_target[spec.name] = converted
-                    break  # Detiene en el primer alias válido según prioridad declarada
+        # Intenta encontrar una columna de entrada que encaje con nombre o alias
+        matched_src, matched_alias = _mapeo_columna_determinista(
+            df,
+            spec,
+            norm_to_source,
+            used_sources,
+            converted_by_target,
+        )
 
+        # Tras iterar, si hemos encontrado un mapeo, lo apuntamos
         if matched_src is not None:
             used_sources.add(matched_src)
             target_to_source[spec.name] = matched_src
@@ -182,29 +260,25 @@ def resolve_simple_mapping(
                 "score": 1.0,
             })
         else:
-            # Pasa a la capa 2 si ningún alias determinista encajó
+            # Pasa a la capa 2 si ningún alias determinista ha encajado
             unresolved.append(spec)
 
     # 2. Capa de texto parecido + compatibilidad de tipo para especificaciones pendientes
     valid_conversions: dict[tuple[str, str], pd.Series] = {}
     candidates: list[tuple[float, float, str, str]] = []
+
+    # Para las columnas de salida que nos falten:
     for spec in unresolved:
-        # Compara contra el nombre destino y todos sus alias conocidos
-        target_pool = [spec.name, *spec.aliases]
-        for src in source_cols:
-            if src in used_sources:
-                continue
-            converted = _convert_series(df[src], spec)
-            if converted is None:
-                continue
-            best_score = max(text_similarity(src, t) for t in target_pool)
-            if best_score >= spec.min_ratio:
-                valid_conversions[(spec.name, src)] = converted
-                # Pequeño ajuste (< 1e-6) con `seed` para ordenar empates exactos de forma determinista
-                tie_breaker = rng.uniform(0.0, 1e-6)
-                candidates.append(
-                    (best_score + tie_breaker, round(best_score, 6), spec.name, src)
-                )
+
+        # Añade columnas de entrada candidatas
+        _mapeo_columna_similitiud(
+            df,
+            spec,
+            source_cols,
+            used_sources,
+            valid_conversions,
+            candidates
+        )
 
     # Prioriza primero las parejas con mayor puntuación global
     candidates.sort(key=lambda item: item[0], reverse=True)
@@ -227,7 +301,10 @@ def resolve_simple_mapping(
     # Valida que todas las columnas obligatorias de salida hayan quedado cubiertas
     missing = [s.name for s in specs if s.name not in target_to_source]
     if missing:
-        raise SchemaMappingError(f"Faltan columnas obligatorias en entrada: {missing}")
+        raise SchemaMappingError(
+            f"Faltan columnas obligatorias en entrada: {missing}. (Recuerda revisar los tipos.)\n"
+            f"audit_log: {audit_log}"
+        )
 
     # Construye el diccionario inverso para df.rename() y recoge las columnas no mapeadas
     input_to_target = {src: tgt for tgt, src in target_to_source.items()}
@@ -245,11 +322,9 @@ def resolve_simple_mapping(
 def append_to_history(
     history_df: pd.DataFrame,
     incoming_df: pd.DataFrame,
-    specs: list[SimpleColumnSpec],
-    *,
-    seed: int = SEED,
+    specs: list[SimpleColumnSpec]
 ) -> tuple[pd.DataFrame, MappingResult]:
-    mapping = resolve_simple_mapping(incoming_df, specs, seed=seed)
+    mapping = resolve_simple_mapping(incoming_df, specs)
     renamed = incoming_df.rename(columns=mapping.input_to_target)
     merged = pd.concat([history_df, renamed], ignore_index=True, sort=False)
     return merged, mapping
@@ -257,22 +332,28 @@ def append_to_history(
 
 def apply_schema_mapping(
     df: pd.DataFrame,
-    specs: list[SimpleColumnSpec],
-    *,
-    seed: int = SEED,
+    specs: list[SimpleColumnSpec]
 ) -> tuple[pd.DataFrame, MappingResult]:
     """
     Aplica schema matching, filtra a las columnas objetivo en orden de `specs`
     y renombra las columnas de entrada a `name`.
     """
-    mapping = resolve_simple_mapping(df, specs, seed=seed)
+    mapping = resolve_simple_mapping(df, specs)
 
+    # Columnas mapeadas y convertidas
     # Mantiene el orden exacto definido en `specs` y toma la columna origen de cada target
-    out = pd.DataFrame(
+    mapped = pd.DataFrame(
         {
             spec.name: mapping.converted_series[spec.name]
             for spec in specs
         },
         index=df.index,
     )
-    return out, mapping
+
+    # Columnas extra que se conservan sin transformar
+    passthrough = df[mapping.passthrough_columns]
+
+    # Resultado: primero las columnas objetivo y después las extras
+    mapped = pd.concat([mapped, passthrough], axis=1)
+
+    return mapped, mapping

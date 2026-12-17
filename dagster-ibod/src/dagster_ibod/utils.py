@@ -7,20 +7,27 @@
 import dagster as dg
 import duckdb
 import hashlib
+import numpy as np
 import pandas as pd
 import re
 import unicodedata
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Optional
 
-from dagster_ibod.catalogo_ccaa import CATALOGO_CCAA
+from dagster_ibod.catalogo_territorial import *
 from dagster_ibod.columns import *
-from dagster_ibod.config import CKAN, CKAN_URL, NUMERO_MAXIMO_FILAS_MUESTRA, PATH_DATA
-
+from dagster_ibod.config import (
+    CKAN, 
+    CKAN_URL, 
+    FECHA_FIN_ACTUALIZACION,
+    FECHA_INICIO_ACTUALIZACION,
+    NUMERO_MAXIMO_FILAS_MUESTRA, 
+    PATH_DATA
+)
 
 # Formato ______________________________________________________________________________________________________
 
@@ -91,7 +98,7 @@ def dataframe_hash(df: pd.DataFrame) -> str:
     hashed = pd.util.hash_pandas_object(
         df,
         index=True
-    ).values.tobytes()
+    ).values.tobytes() # type: ignore
 
     # Include column metadata
     metadata = str((list(df.columns), list(df.dtypes)))
@@ -138,14 +145,18 @@ def get_asset_key(
 
 # Traducción ___________________________________________________________________________________________________
 
-TRADUCTOR_ESP_CAT: dict[str, str] = {
-    **{datos["ESP"]: datos["CAT"] for datos in CATALOGO_CCAA.values()},
+Idioma = Literal["esp", "cat"]
 
-    # Literales adicionales cuando no hay código o vienen de otras fuentes/columnas
+TRADUCTOR_ESP_CAT: dict[str, str] = {
+    **{datos["esp"]: datos["cat"] for datos in CATALOGO_CCAA.values()},
+
     "España": "Espanya",
+    "Cataluña": "Catalunya",        # Ya está en el catálogo, pero por si acaso
+    "Provincia de Lleida": "Província de Lleida",
 
     # Columnas estándar
     ANYO: ANYO_CAT,
+    TERRITORIO: TERRITORIO_CAT,
 
     CCAA: CCAA_CAT,
     PROV: PROV_CAT,
@@ -157,6 +168,9 @@ TRADUCTOR_ESP_CAT: dict[str, str] = {
     COD_MUNI: COD_MUNI_CAT,
     COD_PJUD: COD_PJUD_CAT,
 }
+# Nota: a veces se traducen elementos, y también usan igualmente los nombres de las columnas. Es intencional.
+
+TRADUCTOR_CAT_ESP: dict[str, str] = {v: k for k, v in TRADUCTOR_ESP_CAT.items()} # | {"Extra cat": "Extra esp",}
 
 
 # CKAN _________________________________________________________________________________________________________
@@ -543,6 +557,12 @@ def obtener_intervalo_anual(fecha_inicio, fecha_fin) -> tuple[int, int]:
     return anyo_inicio, anyo_fin
 
 
+ANYO_INICIO_ACTUALIZACION, ANYO_FIN_ACTUALIZACION = obtener_intervalo_anual(
+    FECHA_INICIO_ACTUALIZACION,
+    FECHA_FIN_ACTUALIZACION
+)
+
+
 # Comparación de texto _________________________________________________________________________________________
 
 def text_similarity(a: str, b: str) -> float:
@@ -612,3 +632,61 @@ def normalize_key(text: str) -> str:
         lowercase=True,        
         alnum_underscores=True,
     )
+
+
+# Otras cosas de datos _________________________________________________________________________________________
+
+def valor_maximo_interseccion(
+    context: dg.AssetExecutionContext,
+    dfs: Sequence[pd.DataFrame],
+    columna: str,
+    *,
+    nombres: Sequence[str] | None = None,
+) -> int:
+    """
+    Devuelve el valor entero más alto presente en la intersección de `columna` entre todos los DataFrames.
+    
+    Los nombres sirven para identificar los DataFrames.
+    """
+    if not dfs:
+        raise ValueError(f"Se requiere al menos un DataFrame para calcular la intersección en '{columna}'.")
+
+    if nombres is not None and len(nombres) != len(dfs):
+        raise ValueError("`nombres` debe tener la misma longitud que `dfs`.")
+
+    # Etiquetas para identificar a los dfs
+    etiquetas = list(nombres) if nombres is not None else [f"df_{i}" for i in range(len(dfs))]
+
+    conjuntos_valores: list[set[int]] = []
+    for df in dfs:
+        if columna not in df.columns:
+            raise KeyError(f"La columna '{columna}' no existe en uno de los DataFrames.")
+        valores = set(pd.to_numeric(df[columna], errors="coerce").dropna().astype(int))
+        conjuntos_valores.append(valores)
+
+    valores_comunes = set.intersection(*conjuntos_valores)
+    if not valores_comunes:
+        raise ValueError(f"No hay ningún valor en común en '{columna}' entre los DataFrames proporcionados.")
+
+    maximo_comun = int(max(valores_comunes))
+    resumen_maximos = ", ".join(
+        f"{etiqueta} max: {max(valores) if valores else 'vacío'}"
+        for etiqueta, valores in zip(etiquetas, conjuntos_valores)
+    )
+    context.log.info(f"Valor común más alto en '{columna}': {maximo_comun} ({resumen_maximos})")
+    return maximo_comun
+
+
+def formato_porcentaje_series(
+    numerador: pd.Series,
+    denominador: pd.Series,
+) -> pd.Series:
+    """
+    Calcula (numerador / denominador) * 100 a partir de dos Series
+    y devuelve una nueva Serie formateada como 'XX,XX%' (o '' si no aplica).
+    """
+    num = pd.to_numeric(numerador, errors="coerce")
+    den = pd.to_numeric(denominador, errors="coerce").replace(0, np.nan)
+    pct = (num / den) * 100
+
+    return pct.map(lambda v: "" if pd.isna(v) else f"{v:.2f}".replace(".", ",") + "%")

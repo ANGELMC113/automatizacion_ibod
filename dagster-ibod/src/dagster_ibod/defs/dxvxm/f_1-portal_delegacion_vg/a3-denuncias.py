@@ -1,10 +1,6 @@
 # f_1: Portal Estadístico de la Delegación del Gobierno contra la Violencia de Género
 # d_3 / h_3: Denuncias por violencia en la pareja o expareja
 
-DATASET_CKAN = "feminicidios-y-huerfanos-menores-en-la-pareja-o-expareja"
-# https://data.opendatawomen.org/dataset/feminicidios-y-huerfanos-menores-en-la-pareja-o-expareja
-
-
 # Dependencias _________________________________________________________________________________________________
 
 import dagster as dg
@@ -15,20 +11,17 @@ import pandas as pd
 from typing import Generator
 
 from dagster_ibod.asset_imports import *
-from .utils_pdvg import cruzar_regiones, leer_csv_pdvg, rellenar_nans
+from .utils_pdvg import (
+    construir_acumulado_tasa_territorial,
+    cruzar_regiones,
+    leer_csv_pdvg,
+    rellenar_nans
+)
 
 
 # Descarga manual ______________________________________________________________________________________________
 
 PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_1_3-denuncias_raw.csv"
-
-ANYO_INICIO_ACTUALIZACION, ANYO_FIN_ACTUALIZACION = obtener_intervalo_anual(
-    FECHA_INICIO_ACTUALIZACION,
-    FECHA_FIN_ACTUALIZACION
-)
-
-
-# Limpieza -----------------------------------------------------------------------------------------------------
 
 COLUMNAS_NECESARIAS = [CCAA, PROV, PJUD, ANYO, DENUNCIAS]
 
@@ -39,7 +32,7 @@ SPECS_COLUMNAS_NECESARIAS: list[SimpleColumnSpec] = [
 
 @dg.asset(
     tags={
-        "proyecto": "espanya",
+        "proyecto": "generico",
         "codigo": "f_1_d_3_1",
         "idioma": "esp",
     },
@@ -57,7 +50,7 @@ def dataset_denuncias_clean(context: dg.AssetExecutionContext) -> dg.Output:
 
 @dg.asset(
     tags={
-        "proyecto": "espanya",
+        "proyecto": "generico",
         "codigo": "f_1_d_3_2",
         "idioma": "esp",
     },
@@ -82,34 +75,33 @@ def dataset_denuncias_cruzado(
 
 @dg.asset(
     tags={
-        "proyecto": "espanya",
+        "proyecto": "generico",
         "codigo": "f_1_h_3",
         "idioma": "esp",
+
+        "historico": "",
     },
 )
 def dataset_denuncias_historico(
     context: dg.AssetExecutionContext,
     dataset_denuncias_cruzado,
+    ccaa_prov_pjud
 ) -> dg.Output:
     """
     Actualizar dataset histórico de denuncias.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(
-        context,
-        dataset_denuncias_cruzado,
-        columna_temporal=ANYO,
-        frecuencia="Y"
-    )
+    df = actualizar_historico(context, dataset_denuncias_cruzado)
 
     # Sustituir NaNs por ceros
     df = rellenar_nans(
         df,
-        variables_territoriales=[CCAA, PROV, PJUD],
+        tsv_a_pandas_df(ccaa_prov_pjud),
+        niveles_territoriales=["CCAA", "PROV", "PJUD"],
         indicadores=[DENUNCIAS]
     )
 
-    # Ordenar
+    # Ordenar filas
     df = df.sort_values([CCAA, PROV, PJUD, ANYO]).reset_index(drop=True)
 
     return exportar_pandas_df(context, df)
@@ -145,6 +137,8 @@ def _pivotar_denuncias_esp(df: pd.DataFrame) -> pd.DataFrame:
                 "proyecto": "espanya",
                 "codigo": "v_1_2",
                 "idioma": "esp",
+
+                "espanya": "",
             },
         ),
         "cat": dg.AssetOut(
@@ -153,6 +147,8 @@ def _pivotar_denuncias_esp(df: pd.DataFrame) -> pd.DataFrame:
                 "proyecto": "catalunya",            
                 "codigo": "v_1_2",
                 "idioma": "cat",
+
+                "catalunya": "",
             },
         ),
     },
@@ -175,15 +171,14 @@ def evolucion_denuncias(
         **TRADUCTOR_ESP_CAT,
         "Media España": "Mitjana Espanya",
     }
-    df_cat = df.rename(columns=traductor_columnas)
 
     yield from exportar_varios_pandas_df(context, {
         "esp": df,
-        "cat": df_cat,
+        "cat": df.rename(columns=traductor_columnas),
     })
 
 
-ANYO_INICIO_V_3_2_1 = 2009
+ANYO_INICIO_DENUNCIAS = 2009
 
 def _construir_comparativa_ccaa(
     df: pd.DataFrame,
@@ -247,9 +242,12 @@ def _construir_comparativa_ccaa(
         "proyecto": "generico",
         "codigo": "v_3_2_1",
         "idioma": "esp",
+
+        "espanya": "",
+        "catalunya": "",
     },
     metadata={ # Hay que especificar las visualizaciones si son mas de una
-        "visualizaciones": "dxvxm-generico-v_3_2_1-esp, dxvxm-generico-v_3_2_1-cat",
+        "visualizaciones": "dxvxm-espanya-v_3_2_1-esp, dxvxm-catalunya-v_3_2_1-cat",
     }
 )
 def comparativa_denuncias_ccaa(
@@ -263,7 +261,7 @@ def comparativa_denuncias_ccaa(
     df = tsv_a_pandas_df(dataset_denuncias_historico)
 
     # Formatear
-    resultado = _construir_comparativa_ccaa(df, anyo_inicio=ANYO_INICIO_V_3_2_1)
+    resultado = _construir_comparativa_ccaa(df, anyo_inicio=ANYO_INICIO_DENUNCIAS)
 
     return exportar_pandas_df(context, resultado)
 
@@ -312,7 +310,7 @@ def evolucion_denuncias_lleida_cat_esp(
     # 3. Combinar en una tabla alineada por año
     tabla = pd.DataFrame({
         "Provincia de Lleida": serie_lleida,
-        CATALOGO_CCAA[COD_CATALUNYA]["ESP"]: serie_catalunya,
+        CATALOGO_CCAA[COD_CATALUNYA]["esp"]: serie_catalunya,
         "España": serie_espanya,
     }).fillna(0).astype(int)
 
@@ -329,3 +327,122 @@ def evolucion_denuncias_lleida_cat_esp(
         "esp": tabla,
         "cat": df_cat_out,
     })
+
+
+@dg.asset(
+    tags={
+        "proyecto": "espanya",
+        "codigo": "v_1_4_2",
+        "idioma": "esp",
+
+        "espanya": "",
+    },
+)
+def denuncias_total_y_por_millon_mujeres_ccaa_esp(
+    context: dg.AssetExecutionContext,
+    dataset_denuncias_historico,
+    geometrias_ccaa,
+    poblacion_ine_historico,
+) -> dg.Output:
+    """
+    Total de denuncias presentadas y tasa por millón de mujeres por CCAA.
+    """
+    df = construir_acumulado_tasa_territorial(
+        context=context,
+
+        df_indicador=tsv_a_pandas_df(dataset_denuncias_historico),
+        df_poblacion=tsv_a_pandas_df(poblacion_ine_historico),
+        df_geometrias=tsv_a_pandas_df(geometrias_ccaa),
+
+        col_indicador=DENUNCIAS,
+
+        modo_poblacion="mujeres",
+        modo_territorio="CCAA",
+        anyo_inicio=ANYO_INICIO_DENUNCIAS,
+
+        nombres_columnas={
+            "esp": {
+                "nombre_col_total": "Total de denuncias presentadas ({rango})",
+                "nombre_col_tasa": "Denuncias por millón de {modo_poblacion} ({rango})",
+                "nombre_col_poblacion": "Número de {modo_poblacion} ({anyo})",
+            },
+        },
+    )["esp"]
+    return exportar_pandas_df(context, df)
+
+
+ANYO_INICIO_V_DENUNCIAS_ISLAS = 2010
+
+@dg.asset(
+    tags={
+        "proyecto": "tenerife",
+        "codigo": "v_1_3",
+        "idioma": "esp",
+
+        "tenerife": "",
+    },
+)
+def evolucion_denuncias_islas_canarias_esp(
+    context: dg.AssetExecutionContext,
+    dataset_denuncias_historico,
+) -> dg.Output:
+    """
+    Evolución anual de denuncias en Gran Canaria, Tenerife, Canarias y España desde 2010.
+    """
+    df = tsv_a_pandas_df(dataset_denuncias_historico)
+    df_filtrado = df[df[ANYO] >= ANYO_INICIO_V_DENUNCIAS_ISLAS]
+
+    anyos = sorted(df_filtrado[ANYO].dropna().unique())
+    idx_anyos = pd.Index(anyos, name=ANYO)
+
+    serie_gran_canaria = (
+        df_filtrado[df_filtrado[COD_PJUD].isin(PARTIDOS_JUDICIALES_GRAN_CANARIA)]
+        .groupby(ANYO)[DENUNCIAS]
+        .sum()
+        .reindex(idx_anyos, fill_value=0)
+    )
+    serie_tenerife = (
+        df_filtrado[df_filtrado[COD_PJUD].isin(PARTIDOS_JUDICIALES_TENERIFE)]
+        .groupby(ANYO)[DENUNCIAS]
+        .sum()
+        .reindex(idx_anyos, fill_value=0)
+    )
+
+    pjuds_gc_encontrados = set(
+        df_filtrado[df_filtrado[COD_PJUD].isin(PARTIDOS_JUDICIALES_GRAN_CANARIA)][COD_PJUD].dropna().unique()
+    )
+    faltan_gc = sorted(set(PARTIDOS_JUDICIALES_GRAN_CANARIA) - pjuds_gc_encontrados)
+    assert not faltan_gc, (
+        f"Correspondencia errónea de PJUD para Gran Canaria. Faltan: {faltan_gc}"
+    )
+    pjuds_tf_encontrados = set(
+        df_filtrado[df_filtrado[COD_PJUD].isin(PARTIDOS_JUDICIALES_TENERIFE)][COD_PJUD].dropna().unique()
+    )
+    faltan_tf = sorted(set(PARTIDOS_JUDICIALES_TENERIFE) - pjuds_tf_encontrados)
+    assert not faltan_tf, (
+        f"Correspondencia errónea de PJUD para la isla de Tenerife. Faltan: {faltan_tf}"
+    )
+
+    serie_canarias = (
+        df_filtrado[df_filtrado[COD_CCAA].astype("Int64") == COD_CANARIAS]
+        .groupby(ANYO)[DENUNCIAS]
+        .sum()
+        .reindex(idx_anyos, fill_value=0)
+    )
+    serie_espanya = (
+        df_filtrado.groupby(ANYO)[DENUNCIAS]
+        .sum()
+        .reindex(idx_anyos, fill_value=0)
+    )
+
+    resultado = pd.DataFrame(
+        {
+            "Isla de Gran Canaria": serie_gran_canaria,
+            "Isla de Tenerife": serie_tenerife,
+            "Canarias": serie_canarias,
+            "España": serie_espanya,
+        },
+        index=idx_anyos,
+    ).fillna(0).astype(int).reset_index()
+
+    return exportar_pandas_df(context, resultado)

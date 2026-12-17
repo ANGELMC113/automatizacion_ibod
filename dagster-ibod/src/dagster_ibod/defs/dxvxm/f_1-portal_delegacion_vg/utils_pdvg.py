@@ -1,13 +1,19 @@
 # utils_pdvg.py
-"""Funciones para los Notebooks del Portal Estadístico
+"""Funciones para los assets del Portal Estadístico
 de la Delegación del Gobierno contra la Violencia de Género."""
 
 import pandas as pd
 import re
 
-from typing import Iterable
+from typing import Iterable, Optional
 
 from dagster_ibod.asset_imports import *
+
+
+MAPEO_MANUAL = {
+    "PALMA DE MALLORCA": "Palma",
+    "CANGAS DE MORRAZO": "Cangas",
+}
 
 
 def _extraer_anyos_como_enteros(df: pd.DataFrame) -> pd.DataFrame:
@@ -63,11 +69,6 @@ def leer_csv_pdvg(path: Path, columnas_necesarias: list[SimpleColumnSpec]) -> pd
     return df
 
 
-MAPEO_MANUAL = {
-    "PALMA DE MALLORCA": "Palma",
-    "CANGAS DE MORRAZO": "Cangas",
-}
-
 def _buscar_correspondencia(
     context: dg.AssetExecutionContext,
     valor_a_mapear: Any,
@@ -97,7 +98,6 @@ def _buscar_correspondencia(
             f"El mapeo manual '{clave_raw}' -> '{destino}' no está entre los candidatos: {lista_candidatos}."
         )
         
-
     # Capa 2. Buscar la parte antes de la "/"
 
     # Tomar únicamente la parte anterior a la barra
@@ -232,71 +232,10 @@ def cruzar_regiones(
     return df.sort_values(by=[COD_CCAA])
 
 
-# def rellenar_nans(
-#     df: pd.DataFrame,
-#     variables_territoriales: list[str],
-#     otras_variables: list[str],
-#     columnas_indicadores: list[str],
-#     columna_temporal: str = ANYO,
-# ) -> pd.DataFrame:
-#     """
-#     Rellenar los NaNs con ceros.
-#     """
-#     # 1. Obtener conjunto completo de territorios
-#     columnas_region = [
-#         CCAA,
-#         PROV,
-#         COD_CCAA,
-#         COD_PROV
-#     ]
-
-#     regiones = df[columnas_region].drop_duplicates()
-
-#     # 2. Obtener conjunto completo de años
-#     anyos = pd.DataFrame({
-#         ANYO: range(
-#             int(df[ANYO].min()),
-#             int(df[ANYO].max()) + 1
-#         )
-#     })
-
-#     # 3. Obtener categorías de denuncia
-#     categorias_denuncia = (df[[DENUNCIA]].drop_duplicates())
-
-#     # 4. Generar cobertura completa
-#     cobertura = (
-#         regiones
-#         .merge(anyos, how="cross")
-#         .merge(categorias_denuncia, how="cross")
-#     )
-
-#     # 5. Agregar indicadores por territorio, año y denuncia
-#     columnas_indicadores = [
-#         FEMINICIDIOS,
-#         HUERFANOS
-#     ]
-
-#     df = df.groupby(
-#         columnas_region + [ANYO, DENUNCIA],
-#         as_index=False,
-#         dropna=False
-#     )[columnas_indicadores].sum()
-
-#     # 6. Completar cobertura
-#     df = cobertura.merge(
-#         df,
-#         on=columnas_region + [ANYO, DENUNCIA],
-#         how="left",
-#         validate="one_to_one"
-#     )
-
-#     # 7. Convertir ausencias de registros en ceros
-#     df[columnas_indicadores] = (df[columnas_indicadores].fillna(0).astype(int))
-
-
 def rellenar_nans(
     df: pd.DataFrame,
-    variables_territoriales: list[str],
+    df_territorial: pd.DataFrame,
+    niveles_territoriales: list[ModoTerritorio],
     indicadores: list[str],
     otras_variables: list[str] = [],
     columna_temporal: str = ANYO,
@@ -304,8 +243,20 @@ def rellenar_nans(
     """
     Completa la cobertura temporal y de categorías y rellena ausencias con 0.
     """
-    # 1. Combinaciones territoriales existentes (respeta jerarquía PJUD / PROV / CCAA)
-    territorios = df[variables_territoriales].drop_duplicates()
+    # 1. Combinaciones territoriales desde df_territorial (respeta jerarquía PJUD / PROV / CCAA)
+    # (incluye territorios sin datos en df)
+    cols_terr = [COL_TERRITORIO_POR_NIVEL[nivel] for nivel in niveles_territoriales]
+    cols_cod = [COL_CODIGO_TERRITORIO_POR_NIVEL[nivel] for nivel in niveles_territoriales]
+
+    cols_terr_presentes = [c for c in cols_terr if c in df_territorial.columns]
+    cols_cod_presentes = [c for c in cols_cod if c in df_territorial.columns]
+    cols_base_territorio = list(dict.fromkeys(cols_terr_presentes + cols_cod_presentes))
+
+    territorios = (
+        df_territorial[cols_base_territorio]
+        .drop_duplicates(subset=cols_terr_presentes)
+        .copy()
+    )
 
     # 2. Años presentes en los datos (sin rellenar años sin ningún registro)
     anyos = df[[columna_temporal]].drop_duplicates()
@@ -317,7 +268,7 @@ def rellenar_nans(
         cobertura = cobertura.merge(valores_col, how="cross")
 
     # 4. Agregar indicadores por todas las dimensiones
-    claves_agrupacion = variables_territoriales + [columna_temporal] + otras_variables
+    claves_agrupacion = cols_terr_presentes + [columna_temporal] + otras_variables
     agregado = (
         df.groupby(claves_agrupacion, as_index=False, dropna=False)[indicadores]
         .sum()
@@ -332,7 +283,12 @@ def rellenar_nans(
     )
     resultado[indicadores] = resultado[indicadores].fillna(0).astype(int)
 
-    cols_a_conservar = [c for c in df.columns if c not in resultado.columns or c in claves_agrupacion]
+    cols_a_conservar = [
+        c
+        for c in df.columns
+        if (c not in resultado.columns or c in claves_agrupacion)
+        and c not in cols_cod_presentes
+    ]
     resultado = resultado.merge(
         df[cols_a_conservar].drop_duplicates(subset=claves_agrupacion),
         on=claves_agrupacion,
@@ -340,21 +296,29 @@ def rellenar_nans(
         validate="one_to_one",
     )
 
-    # Rellenar códigos territoriales desde filas del mismo territorio
-    columnas_codigo = [c for c in [COD_CCAA, COD_PROV, COD_MUNI, COD_PJUD] if c in df.columns]
-    for col in columnas_codigo:
+    # 6. Consolidar códigos territoriales usando las columnas reales en cols_terr_presentes
+    # (los códigos de territorios sin datos en df ya vienen de df_territorial)
+    cols_codigo_resultado = [
+        c
+        for c in dict.fromkeys(
+            cols_cod_presentes + [COD_CCAA, COD_PROV, COD_MUNI, COD_PJUD]
+        )
+        if c in resultado.columns
+    ]
+    for col in cols_codigo_resultado:
         resultado[col] = (
-            resultado.groupby(variables_territoriales, dropna=False)[col]
+            resultado.groupby(cols_terr_presentes, dropna=False)[col]
             .transform("first")
             .astype("Int64")
         )
 
-    nulos_codigos = resultado[columnas_codigo].isna().sum()
-    if nulos_codigos.any():
-        detalle = nulos_codigos[nulos_codigos > 0].to_dict()
-        raise ValueError(f"Hay valores nulos en las columnas de código tras el cruce: {detalle}")
-
-    resultado[columnas_codigo] = resultado[columnas_codigo].astype(int)
+    # Comprobar que ningún territorio se haya quedado sin código tras el cruce
+    if cols_codigo_resultado:
+        nulos_codigos = resultado[cols_codigo_resultado].isna().sum()
+        if nulos_codigos.any():
+            detalle = nulos_codigos[nulos_codigos > 0].to_dict()
+            raise ValueError(f"Hay valores nulos en las columnas de código tras el cruce: {detalle}")
+        resultado[cols_codigo_resultado] = resultado[cols_codigo_resultado].astype(int)
 
     # Rellenar timestamp desde filas del mismo año
     if TIMESTAMP in resultado.columns:
@@ -364,3 +328,212 @@ def rellenar_nans(
         )
 
     return resultado
+
+
+def filtrar_poblacion_territorios(
+    df_poblacion: pd.DataFrame,
+    modo_poblacion: ModoPoblacion,
+    col_territorio: str,
+    col_codigo: str,
+    anyos: list[int] | int,
+) -> pd.DataFrame:
+    """
+    Devuelve población agregada por CCAA y COD_CCAA para uno o varios años.
+    """
+    lista_anyos = [int(anyos)] if isinstance(anyos, int) else [int(a) for a in anyos]
+
+    if modo_poblacion == "mujeres":
+        mask_grupo = (df_poblacion["Edades"] == "Todas las edades") & (
+            df_poblacion["Sexo"] == "Mujeres"
+        )
+    elif modo_poblacion == "menores":
+        mask_grupo = (df_poblacion["Edades"] == "Menores") & (
+            df_poblacion["Sexo"] == "Total"
+        )
+    else:
+        raise NotImplementedError(f"Modo de población no implementado: {modo_poblacion}")
+
+    df = df_poblacion.copy()
+    df[ANYO] = pd.to_numeric(df[ANYO], errors="coerce").astype("Int64")
+    df["Valor"] = pd.to_numeric(df["Valor"], errors="coerce")
+
+    df = df[mask_grupo & df[ANYO].isin(lista_anyos)].copy()
+    df[ANYO] = df[ANYO].astype(int)
+
+    return df.groupby([col_territorio, col_codigo, ANYO], as_index=False)[["Valor"]].sum()
+
+
+def construir_acumulado_tasa_territorial(
+    context: dg.AssetExecutionContext,
+
+    df_indicador: pd.DataFrame,
+    df_poblacion: pd.DataFrame,
+    df_geometrias: pd.DataFrame,
+
+    col_indicador: str,
+
+    modo_poblacion: ModoPoblacion,
+    modo_territorio: ModoTerritorio,
+    anyo_inicio: Optional[int] = None,
+
+    nombres_columnas: dict[str, dict[str, str]] = {
+        "esp": {
+            "nombre_col_total": "Total acumulado ({rango})",
+            "nombre_col_tasa": "Tasa por millón de habitantes ){rango})",
+            "nombre_col_poblacion": "Número de {modo_poblacion} ({anyo})"
+        },
+    }
+) -> dict[str, pd.DataFrame]:
+    """
+    Construye una tabla por territorio con:
+    - Geometría
+    - Acumulado del indicador entre anyo_inicio y el último año común
+    - Tasa por millón de habitantes en el último año común
+    - Número de habitantes (del modo seleccionado)
+    
+   El último año común disponible es entre df_indicador y df_poblacion.
+
+    Da nombres enriquecidos a las columnas en base al diccionario nombres_columnas,
+        que tiene 2 capas: idioma y columna.
+
+    - Se espera que nombres_columnas tenga, en la 2a capa, los elementos:
+        - "nombre_col_total": columna del total acumulado del indicador
+        - "nombre_col_tasa": columna de la tasa indicador / población
+        - "nombre_col_poblacion": columna de población en el último año
+
+    - Se enriquece dando valores a:
+        - {rango} y {anyo} - ejemplo: "2015-2020", "2020".
+        - {modo_poblacion} - ejemplo: "mujeres"
+
+    - Ejemplo de nombres_columnas:
+    
+        {
+            "esp": {
+                nombre_col_total: "Denuncias totales {rango}",
+                nombre_col_tasa: "Denuncias por mil mujeres {rango}",
+                nombre_col_poblacion: "Número de mujeres {anyo}"
+            },
+            "cat": {
+                nombre_col_total: "Denúncies totals {rango}",
+                nombre_col_tasa: "Denúncies per mil dones {rango}",
+                nombre_col_poblacion: "Nombre de dones {anyo}"
+            },
+        }
+
+    -> Devuelve:
+
+        {
+            "esp": df_esp,
+            "cat": df_cat
+        }
+    
+    - modo_población puede ser "mujeres" o "menores"
+    - modo_territorio puede ser "CCAA" o "PROV"
+    """
+    if modo_territorio not in ("CCAA", "PROV"):
+        raise NotImplementedError(f"Modo de territorio no implementado: {modo_territorio}")
+    else:
+        col_terr = COL_TERRITORIO_POR_NIVEL[modo_territorio]
+        col_cod = COL_CODIGO_TERRITORIO_POR_NIVEL[modo_territorio]
+    
+    # Calcular último año disponible
+    ultimo_anyo = valor_maximo_interseccion(context, [df_poblacion, df_indicador], ANYO)
+
+    # Pasar años e indicador a números
+    df_ind = df_indicador.copy()
+    df_ind[ANYO] = pd.to_numeric(df_ind[ANYO], errors="coerce").astype("Int64")
+    df_ind[col_indicador] = pd.to_numeric(df_ind[col_indicador], errors="coerce").fillna(0)
+
+    mask_anyos = df_ind[ANYO] <= ultimo_anyo
+    if anyo_inicio is not None:
+        mask_anyos &= df_ind[ANYO] >= int(anyo_inicio)
+
+    # Buscar "rango"
+    df_filtrado = df_ind[mask_anyos]
+    anyo_ini_efectivo = (
+        int(anyo_inicio)
+        if anyo_inicio is not None
+        else int(df_filtrado[ANYO].min())
+    )
+    rango = f"{anyo_ini_efectivo}-{ultimo_anyo}"
+
+    acum_terr = (
+        df_ind[mask_anyos]
+        .groupby([col_terr, col_cod], as_index=False)[col_indicador]
+        .sum()
+    )
+
+    pob_ultimo = filtrar_poblacion_territorios(
+        df_poblacion,
+        modo_poblacion=modo_poblacion,
+        col_territorio=col_terr,
+        col_codigo=col_cod,
+        anyos=ultimo_anyo
+    ).drop(columns=[ANYO, col_terr])
+
+    df_base = (
+        acum_terr.merge(pob_ultimo, on=col_cod, how="left")
+        .merge(df_geometrias[[col_cod, "geometry"]], on=col_cod, how="left")
+    )
+
+    # Ordenar df_base por código territorial antes de construir los DataFrames por idioma
+        # Asegurar tipo entero antes de fusionar y ordenar
+    df_base[col_cod] = pd.to_numeric(df_base[col_cod], errors="raise").astype(int)
+    df_base = df_base.sort_values(by=col_cod, ignore_index=True)
+
+
+    total_serie = df_base[col_indicador].fillna(0).astype(int)
+    pob_serie = pd.to_numeric(df_base["Valor"], errors="coerce")
+    tasa_serie = (total_serie / pob_serie.replace(0, float("nan"))) * 1e6
+
+    # Traducción de modos
+    modo_pob_por_idioma = {
+        "esp": {
+            "mujeres": "mujeres",
+            "menores": "menores",
+        },
+        "cat": {
+            "mujeres": "dones",
+            "menores": "menors",
+        },
+    }
+    col_terr_por_idioma = {
+        "esp": {
+            "CCAA": CCAA,
+            "PROV": PROV,
+        },
+        "cat": {
+            "CCAA": CCAA_CAT,
+            "PROV": PROV_CAT,
+        },
+    }
+
+    resultados: dict[str, pd.DataFrame] = {}
+
+    for idioma, plantillas in nombres_columnas.items():
+        etiqueta_modo = modo_pob_por_idioma.get(idioma, {}).get(
+            str(modo_poblacion), str(modo_poblacion)
+        )
+        col_terr_idioma = col_terr_por_idioma.get(idioma, {}).get(
+            modo_territorio, col_terr
+        )
+
+        ctx_formato = {
+            "rango": rango,
+            "anyo": ultimo_anyo,
+            "modo_poblacion": etiqueta_modo,
+        }
+
+        col_total = plantillas["nombre_col_total"].format(**ctx_formato)
+        col_tasa = plantillas["nombre_col_tasa"].format(**ctx_formato)
+        col_pob = plantillas["nombre_col_poblacion"].format(**ctx_formato)
+
+        resultados[idioma] = pd.DataFrame({
+            "geometry": df_base["geometry"],
+            col_terr_idioma: df_base[col_terr],
+            col_tasa: tasa_serie,
+            col_total: total_serie,
+            col_pob: pob_serie,
+        })
+
+    return resultados
