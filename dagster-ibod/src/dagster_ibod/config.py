@@ -1,20 +1,22 @@
 # config.py
 
-import dagster as dg
+# import dagster as dg
 import pandas as pd
+import tomllib
 
-from datetime import timedelta
 from ckanapi import RemoteCKAN
+from dataclasses import dataclass
+from datetime import date
 from dotenv import load_dotenv
 from importlib.metadata import version
 from os import getenv, path as ospath
 from pathlib import Path
+from typing import Iterator
+
 
 # Configuración de la automatización ___________________________________________________________________________
 
-# Asumiendo que buscamos dagster-ibod/.env
-ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
-load_dotenv(dotenv_path=ENV_PATH)
+TOML_PATH = Path(__file__).resolve().parents[2] / "parametros_ejecucion.toml"
 
 """
 Cada año, se debe:
@@ -22,39 +24,97 @@ Cada año, se debe:
 1. Crear una nueva carpeta dentro de data/input (PATH_DATA_INPUT)
     con los datos de entrada para el año objetivo.
 
-2. Poner el nombre de la carpeta en .env.
+2. Poner el nombre de la carpeta en parametros_ejecucion.toml.
 
-3. Poner el año objetivo en .env.
-
-El año objetivo se utiliza de una forma diferente según el dataset.
-
-- Para algunos datasets, cogemos todos los años hasta el año objetivo,
-    a partir de un cierto año inicial (distinto en cada dataset).
-
-- Para otros datasets, colo se cogen los datos correspondientes al año objetivo.
+3. Poner las fechas de actualización en parametros_ejecucion.toml.
+    - Una fecha por defecto para todos los datasets.
+    - Posibilidad de asignar fechas en concreto a cada dataset.
 """
 
-FECHA_INICIO_ACTUALIZACION = pd.Timestamp(getenv("FECHA_INICIO_ACTUALIZACION"))
-FECHA_FIN_ACTUALIZACION = pd.Timestamp(getenv("FECHA_FIN_ACTUALIZACION"))
+@dataclass(frozen=True)
+class FechasDataset:
+    """Fcha de inicio y fin de actualización de un dataset."""
+    inicio: pd.Timestamp
+    fin: pd.Timestamp
 
-assert FECHA_INICIO_ACTUALIZACION <= FECHA_FIN_ACTUALIZACION, (
-    "La fecha inicial de descarga no puede ser posterior a la fecha final. "
-    f"Inicio: {FECHA_INICIO_ACTUALIZACION} "
-    f"Fin: {FECHA_FIN_ACTUALIZACION} "
-)
+    def __iter__(self) -> Iterator[pd.Timestamp]:
+        yield self.inicio
+        yield self.fin
 
-CARPETA_INPUT_OBJETIVO = getenv("CARPETA_INPUT_OBJETIVO", "tests")
+@dataclass(frozen=True)
+class ParametrosToml:
+    """Objeto que guarda los parámetros de parametros_ejecucion.toml:
+    - Valores generales (carpeta de entrada y fechas por defecto)
+    - Overrides de fechas por dataset."""
+    carpeta_input: str
+    fechas_default: FechasDataset
+    fechas_por_dataset: dict[str, FechasDataset]
+
+
+def _validar_coherencia_fechas(fechas: FechasDataset) -> None:
+    """Comprueba que la fecha de inicio no sea posterior a la fecha de fin."""
+    if pd.isna(fechas.inicio) or pd.isna(fechas.fin):
+        raise ValueError(f"Fechas inválidas para el dataset. Inicio: {fechas.inicio} Fin: {fechas.fin}")
+
+    assert fechas.inicio <= fechas.fin, (
+        "La fecha inicial de descarga no puede ser posterior a la fecha final. "
+        f"Inicio: {fechas.inicio} "
+        f"Fin: {fechas.fin} "
+    )
+
+
+def _a_timestamp(valor: str) -> pd.Timestamp:
+    """Convierte una fecha ISO o date nativa a pd.Timestamp."""
+    if isinstance(valor, date) and not isinstance(valor, pd.Timestamp):
+        return pd.Timestamp(valor.isoformat())
+    return pd.Timestamp(valor)
+
+
+def _construir_fechas(origen: dict[str, str]) -> FechasDataset:
+    """Construye y valida un FechasDataset a partir de un diccionario."""
+    fechas = FechasDataset(
+        inicio=_a_timestamp(origen["inicio"]),
+        fin=_a_timestamp(origen["fin"]),
+    )
+    _validar_coherencia_fechas(fechas)
+    return fechas
+
+
+def _cargar_toml(ruta_toml: Path) -> ParametrosToml:
+    """Carga defaults y overrides por dataset desde un archivo TOML,
+    validando la coherencia de todas las fechas."""
+    with ruta_toml.open("rb") as f:
+        raw = tomllib.load(f)
+
+    defaults = raw.get("defaults", {})
+    fechas_default = _construir_fechas(defaults)
+
+    datasets_raw = raw.get("datasets", {})
+    fechas_por_dataset: dict[str, FechasDataset] = {}
+
+    for nombre, overrides in datasets_raw.items():
+        merged = {**defaults, **overrides}
+        fechas_por_dataset[nombre] = _construir_fechas(merged)
+
+    return ParametrosToml(
+        carpeta_input=str(defaults["carpeta_input"]),
+        fechas_default=fechas_default,
+        fechas_por_dataset=fechas_por_dataset,
+    )
+
+
+PARAMETROS_TOML: ParametrosToml = _cargar_toml(TOML_PATH)
+"""Fechas de actualización (inicio y fin) de cada dataset fuente."""
+
+
+def fechas_actualizacion_dataset(dataset: str) -> FechasDataset:
+    """Devuelve las fechas del dataset o, si no tiene override, las genéricas."""
+    return PARAMETROS_TOML.fechas_por_dataset.get(dataset, PARAMETROS_TOML.fechas_default)
 
 
 # Metadatos ____________________________________________________________________________________________________
 
-# TODO: pensar en cómo usar las etiquetas correctamente
-
-# ETIQUETAS_DXVXD: dict[str, str] = {
-#     "proyecto": "DxVxM / DxVxD"   
-# }
-
-# Las políticas de freshness están en desarrollo. No se usan por ahora.
+# Las políticas de freshness están en desarrollo en Dagster. No se usan por ahora.
 
 # FRESHNESS_ANUAL = dg.FreshnessPolicy.time_window(
 #     warn_window=timedelta(days=365),
@@ -63,6 +123,21 @@ CARPETA_INPUT_OBJETIVO = getenv("CARPETA_INPUT_OBJETIVO", "tests")
 
 
 # Constantes ___________________________________________________________________________________________________
+
+PROYECTOS: set = {
+    "espanya",
+    "catalunya",
+    "lleida",
+    "santa_coloma",
+    "tenerife",
+    "icd",
+    "reus",
+}
+"""Posibles labels de proyecto.
+Es importante que se escriban exactamente como aquí."""
+
+PROYECTO_GENERICO = "generico"
+"""Label para elementos que no se relacionan con un solo proyecto."""
 
 # Paths
 
@@ -79,7 +154,7 @@ En cada carpeta con archivos con assets (por ejemplo src/dagster_ibod/defs/dxvxm
 archivo defs.yaml que asigne la etiqueta "proyecto" correcta a todos los assets."""
 
 # dxvxd
-PATH_DATA_DXVXD_INPUT = Path(PATH_DATA / "dxvxd" / "input" / CARPETA_INPUT_OBJETIVO)
+PATH_DATA_DXVXD_INPUT = Path(PATH_DATA / "dxvxd" / "input" / PARAMETROS_TOML.carpeta_input)
 PATH_DATA_DXVXD_INPUT_PEMANENTE = Path(PATH_DATA / "dxvxd" / "input" / "permanente")
 
 # Otras
@@ -105,6 +180,11 @@ GENERIC_USER_AGENT = (
 
 
 # CKAN _________________________________________________________________________________________________________
+
+# Asumiendo que buscamos dagster-ibod/.env
+ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=ENV_PATH)
+
 
 CKAN_URL =  getenv("CKAN_URL")
 

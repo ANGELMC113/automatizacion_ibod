@@ -1,6 +1,7 @@
 # f_3: Estadística Judicial, Poder Judicial España
 # d_1 / h_1: Forma de terminación de los procedimientos
 
+
 # Dependencias _________________________________________________________________________________________________
 
 import dagster as dg
@@ -17,6 +18,8 @@ from .utils_cgpj import (
 
 # Descarga automática o manual _________________________________________________________________________________
 
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
+
 MODO_MANUAL = False # TODO: testear modo manual
 
 PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_3_1-terminacion_procedimientos_raw.csv"
@@ -30,32 +33,28 @@ URL = (
     "OUJVM017.px/"
 )
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_d_1_1",
-        "idioma": "esp",
-    },
-)
-def scraping_terminacion_procedimientos(
+@dg.asset
+def f_3_d_1_1__scraping_terminacion_procedimientos__esp(
     context: dg.AssetExecutionContext,
-    territorios_bbdd_cgpj_cruzado
+    f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp
 ) -> dg.Output:
     """
     Descarga por scraping del dataset de formas de terminación de procedimientos.
     Si falla, hay un problema imprevisto con el scraping.
     """
     # Cargar datos
-    df_territorios = tsv_a_pandas_df(territorios_bbdd_cgpj_cruzado)
+    df_territorios = tsv_a_pandas_df(f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp)
 
     if not MODO_MANUAL:
         # Descarga de todos los datos del año objetivo por partido judicial 
 
+        anyo_inicio_act, anyo_fin_act = obtener_intervalo_anual(*FECHAS_ACTUALIZACION)
+
         selections = {
             "ctl01": list(range(
                 max(
-                    (ANYO_INICIO_ACTUALIZACION, ANYO_INICIO_BBDD_CGPJ_JVM)
-                ), ANYO_FIN_ACTUALIZACION + 1)
+                    (anyo_inicio_act, ANYO_INICIO_BBDD_CGPJ_JVM)
+                ), anyo_fin_act + 1)
             ),                                                          # ANNOS
             "ctl02": list(df_territorios[ID_PJUD_JVM].unique()),        # PJUDJVM
             "ctl03": ["100", "200"],                                    # PROCEDIMIENTOS
@@ -86,26 +85,21 @@ COLUMNAS_SALIDA = [
     COD_CCAA, COD_PROV, COD_PJUD
 ]
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_d_1_2",
-        "idioma": "esp",
-    },
-)
-def terminacion_procedimientos_cruzado(
+@dg.asset
+def f_3_d_1_2__terminacion_procedimientos_cruzado__esp(
     context: dg.AssetExecutionContext,
-    scraping_terminacion_procedimientos,
-    territorios_bbdd_cgpj_cruzado
+    f_3_d_1_1__scraping_terminacion_procedimientos__esp,
+    f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp
 ) -> dg.Output:
     """
     Estandarización de códigos y nombres de territorios.
     """
     # Procesamiento estándar CGPJ
     df = procesar_dataset_cgpj(
-        scraping_terminacion_procedimientos, 
-        territorios_bbdd_cgpj_cruzado,
-        SPECS_COLUMNAS_NECESARIAS
+        f_3_d_1_1__scraping_terminacion_procedimientos__esp, 
+        f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp,
+        SPECS_COLUMNAS_NECESARIAS,
+        FECHAS_ACTUALIZACION
     )
 
     # Seleccionar columnas
@@ -117,22 +111,16 @@ def terminacion_procedimientos_cruzado(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_h_1",
-        "idioma": "esp",
-    },
-)
-def terminacion_procedimientos_historico(
+@dg.asset(tags={"historico": ""})
+def f_3_h_1__terminacion_procedimientos_historico__esp(
     context: dg.AssetExecutionContext,
-    terminacion_procedimientos_cruzado,
+    f_3_d_1_2__terminacion_procedimientos_cruzado__esp,
 ) -> dg.Output:
     """
     Actualizar dataset histórico de formas de terminación de procedimientos.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, terminacion_procedimientos_cruzado)
+    df = actualizar_historico(context, f_3_d_1_2__terminacion_procedimientos_cruzado__esp, FECHAS_ACTUALIZACION)
 
     # Ordenar
     df = df.sort_values(COLUMNAS_SALIDA)
@@ -153,34 +141,28 @@ def serie_pct_condenas(df: pd.DataFrame) -> pd.Series:
         (df[SENTENCIA_CONDENATORIA] + df[SENTENCIA_ABSOLUTORIA]),
     )
 
-def _construir_subset_vis(
-    terminacion_procedimientos_historico: Path,
+def _porcentaje_condenas_anuales_territorios(
+    f_3_h_1__terminacion_procedimientos_historico__esp: Path,
     grupos: Sequence[GrupoTerritorio],
     anyo_inicio: int | None = None,
 ) -> pd.DataFrame:
     """
     Mini wrapper para visualizaciones anuales de terminación de procedimientos:
-    carga `terminacion_procedimientos_historico`
+    carga `f_3_h_1__terminacion_procedimientos_historico__esp`
     y construye la tabla por territorios unida por año.
     """
-    return construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(terminacion_procedimientos_historico),
+    return series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_3_h_1__terminacion_procedimientos_historico__esp),
         grupos=grupos,
         columnas_valor=(SENTENCIA_ABSOLUTORIA, SENTENCIA_CONDENATORIA),
-        fn_serie=serie_pct_condenas,
+        funcion_serie_anual=serie_pct_condenas,
         anyo_inicio=anyo_inicio
     )
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "v_2_4",
-        "idioma": "esp",
-    },
-)
-def porcentaje_condenas_ccaa_esp(
+@dg.asset(tags={"espanya": ""})
+def v_2_4__porcentaje_condenas_ccaa__esp(
     context: dg.AssetExecutionContext,
-    terminacion_procedimientos_historico,
+    f_3_h_1__terminacion_procedimientos_historico__esp,
 ) -> dg.Output:
     """
     Porcentaje anual de condenas desde 2008 en las CCAA, excluyendo Ceuta y Melilla.
@@ -191,8 +173,8 @@ def porcentaje_condenas_ccaa_esp(
         *grupos_ccaa(incluir_ceuta_y_melilla=False),
     ]
 
-    df = _construir_subset_vis(
-        terminacion_procedimientos_historico,
+    df = _porcentaje_condenas_anuales_territorios(
+        f_3_h_1__terminacion_procedimientos_historico__esp,
         grupos,
         anyo_inicio=ANYO_INICIO_CONDENAS,
     )
@@ -200,16 +182,10 @@ def porcentaje_condenas_ccaa_esp(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_2_4",
-        "idioma": "cat",
-    },
-)
-def porcentaje_condenas_cat_esp(
+@dg.asset(tags={"catalunya": ""})
+def v_2_4__porcentaje_condenas__cat(
     context: dg.AssetExecutionContext,
-    terminacion_procedimientos_historico,
+    f_3_h_1__terminacion_procedimientos_historico__esp,
 ) -> dg.Output:
     """
     Porcentaje anual de condenas desde 2008 en Cataluña y España.
@@ -228,8 +204,8 @@ def porcentaje_condenas_cat_esp(
         )
     ]
 
-    df = _construir_subset_vis(
-        terminacion_procedimientos_historico,
+    df = _porcentaje_condenas_anuales_territorios(
+        f_3_h_1__terminacion_procedimientos_historico__esp,
         grupos,
         anyo_inicio=ANYO_INICIO_CONDENAS,
     )
@@ -238,42 +214,27 @@ def porcentaje_condenas_cat_esp(
 
 
 @dg.multi_asset(
-    #group_name="porcentaje_condenas_lleida_1",
     outs={
         "esp": dg.AssetOut(
-            key="porcentaje_condenas_lleida_1_esp",
-            tags={
-                "proyecto": "lleida",
-                "codigo": "v_3_3",
-                "idioma": "esp",
-            },
+            key="v_3_3__porcentaje_condenas_lleida_1__esp",
+            tags={"lleida": ""},
         ),
         "cat": dg.AssetOut(
-            key="porcentaje_condenas_lleida_1_cat",
-            tags={
-                "proyecto": "lleida",            
-                "codigo": "v_3_3",
-                "idioma": "cat",
-            },
+            key="v_3_3__porcentaje_condenas_lleida_1__cat",
+            tags={"lleida": ""},
         ),
     },
 )
-def porcentaje_condenas_lleida_1(
+def v_3_3__porcentaje_condenas_lleida_1(
     context: dg.AssetExecutionContext,
-    terminacion_procedimientos_historico,
+    f_3_h_1__terminacion_procedimientos_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Porcentaje anual de condenas desde 2008 en Lleida provincia, Cataluña y España.
     """
-    grupos = [
-        GRUPO_LLEIDA_PROV,
-        GRUPO_CATALUNYA,
-        GRUPO_ESPANYA,
-    ]
-
-    df = _construir_subset_vis(
-        terminacion_procedimientos_historico,
-        grupos,
+    df = _porcentaje_condenas_anuales_territorios(
+        f_3_h_1__terminacion_procedimientos_historico__esp,
+        GRUPOS_PROYECTO_LLEIDA,
         anyo_inicio=ANYO_INICIO_CONDENAS,
     )
 
@@ -284,29 +245,20 @@ def porcentaje_condenas_lleida_1(
 
 
 @dg.multi_asset(
-    # group_name="porcentaje_condenas_lleida_2",
     outs={
         "esp": dg.AssetOut(
-            key="porcentaje_condenas_lleida_2_esp",
-            tags={
-                "proyecto": "lleida",
-                "codigo": "v_3_2",
-                "idioma": "esp",
-            },
+            key="v_3_2__porcentaje_condenas_lleida_2__esp",
+            tags={"lleida": ""},
         ),
         "cat": dg.AssetOut(
-            key="porcentaje_condenas_lleida_2_cat",
-            tags={
-                "proyecto": "lleida",
-                "codigo": "v_3_2",
-                "idioma": "cat",
-            },
+            key="v_3_2__porcentaje_condenas_lleida_2__cat",
+            tags={"lleida": ""},
         ),
     },
 )
-def porcentaje_condenas_lleida_2(
+def v_3_2__porcentaje_condenas_lleida_2(
     context: dg.AssetExecutionContext,
-    terminacion_procedimientos_historico,
+    f_3_h_1__terminacion_procedimientos_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Porcentaje anual de condenas desde 2008 en Lleida provincia, Cataluña y España.
@@ -314,15 +266,15 @@ def porcentaje_condenas_lleida_2(
     grupos = [
         GRUPO_LLEIDA_PROV,
         *grupos_en_subnivel(
-            df=tsv_a_pandas_df(terminacion_procedimientos_historico),
+            df=tsv_a_pandas_df(f_3_h_1__terminacion_procedimientos_historico__esp),
             codigos_padre=COD_LLEIDA_PROV,
             nivel_padre="PROV",
             subnivel="PJUD"
         ),
     ]
 
-    df = _construir_subset_vis(
-        terminacion_procedimientos_historico,
+    df = _porcentaje_condenas_anuales_territorios(
+        f_3_h_1__terminacion_procedimientos_historico__esp,
         grupos,
         anyo_inicio=ANYO_INICIO_CONDENAS,
     )
@@ -335,23 +287,17 @@ def porcentaje_condenas_lleida_2(
 
 ANYO_INICIO_CANARIAS = 2010
 
-@dg.asset(
-    tags={
-        "proyecto": "tenerife",
-        "codigo": "v_2_2",
-        "idioma": "esp",
-    },
-)
-def porcentaje_condenas_canarias(
+@dg.asset(tags={"tenerife": ""})
+def v_2_2__porcentaje_condenas_canarias__esp(
     context: dg.AssetExecutionContext,
-    terminacion_procedimientos_historico,
+    f_3_h_1__terminacion_procedimientos_historico__esp,
 ) -> dg.Output:
     """
     Porcentaje anual de condenas desde 2010
     en la isla de Tenerife, la isla de Gran Canaria, Canarias y España.
     """
-    df = _construir_subset_vis(
-        terminacion_procedimientos_historico,
+    df = _porcentaje_condenas_anuales_territorios(
+        f_3_h_1__terminacion_procedimientos_historico__esp,
         GRUPOS_TENERIFE_ISLAS,
         anyo_inicio=ANYO_INICIO_CANARIAS,
     )

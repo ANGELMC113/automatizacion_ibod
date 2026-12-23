@@ -4,7 +4,7 @@
 import numpy as np
 import pandas as pd
 
-from typing import Iterable
+from typing import Any, cast, Iterable
 
 from .columns import *
 from .config import *
@@ -26,6 +26,36 @@ def _normalize_na_token(value: str) -> str:
     )
 
 
+def _is_scalar_na(val: object) -> bool:
+    """Comprueba de forma segura si un valor escalar es nulo sin romper con contenedores."""
+    if val is None:
+        return True
+    if isinstance(val, (list, tuple, dict, set, frozenset)):
+        return False
+    try:
+        result = pd.isna(cast(Any, val))
+    except (TypeError, ValueError):
+        return False
+    if isinstance(result, (bool, np.bool_)):
+        return bool(result)
+    return False
+
+
+def _clean_na_cell(
+    val: object,
+    na_norm_set: frozenset[str],
+    *,
+    na_sentinel: object = np.nan,
+) -> object:
+    """Convierte un valor centinela en el centinela de nulos indicado."""
+    if _is_scalar_na(val):
+        return na_sentinel
+    if isinstance(val, str):
+        cleaned = _normalize_na_token(val)
+        return na_sentinel if cleaned in na_norm_set else val
+    return val
+
+
 def normalize_na_values(
     df: pd.DataFrame,
     *,
@@ -33,23 +63,22 @@ def normalize_na_values(
 ) -> pd.DataFrame:
     """
     Convierte valores centinela (cadenas como 'NA', 'n/d', '-', '', etc.)
-    en `np.nan` estándar de pandas en las columnas de texto/objeto.
+    en nulos estándar de pandas en las columnas de texto/objeto.
     """
     out = df.copy()
-    na_norm_set = {_normalize_na_token(v) for v in na_values}
-    object_cols = out.select_dtypes(include=["object", "string"]).columns
+    na_norm_set = frozenset(_normalize_na_token(v) for v in na_values)
 
+    object_cols = out.select_dtypes(include=["object"]).columns
     for col in object_cols:
-        # Conserva valores ya nulos o no-string (p. ej. objetos mixtos)
-        def _clean_cell(val: object) -> object:
-            if pd.isna(val):
-                return np.nan
-            if isinstance(val, str):
-                cleaned = _normalize_na_token(val)
-                return np.nan if cleaned in na_norm_set else val
-            return val
+        out[col] = out[col].map(
+            lambda val: _clean_na_cell(val, na_norm_set, na_sentinel=np.nan)
+        )
 
-        out[col] = out[col].map(_clean_cell)
+    string_cols = out.select_dtypes(include=["string"]).columns
+    for col in string_cols:
+        out[col] = out[col].map(
+            lambda val: _clean_na_cell(val, na_norm_set, na_sentinel=pd.NA)
+        ).astype(out[col].dtype)
 
     return out
 

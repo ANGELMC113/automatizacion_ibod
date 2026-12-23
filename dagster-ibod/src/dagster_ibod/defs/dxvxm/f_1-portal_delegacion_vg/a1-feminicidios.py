@@ -8,7 +8,6 @@ DATASET_CKAN = "feminicidios-y-huerfanos-menores-en-la-pareja-o-expareja"
 # Dependencias _________________________________________________________________________________________________
 
 import dagster as dg
-import duckdb
 import pandas as pd
 
 from typing import Generator
@@ -25,19 +24,9 @@ from .utils_pdvg import (
 
 # Descarga manual ______________________________________________________________________________________________
 
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
+
 PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_1_1-feminicidios_raw.csv"
-
-dataset_feminicidios_raw = dg.AssetSpec(
-    "dataset_feminicidios_raw",
-    description=PATH_DATASET.stem
-)
-# Esto es un dataset externo. Dagster no lo puede materializar.
-    # Es nuestra responsabilidad actualizarlo
-    # y luego actualizar el dataset que depende de este
-    # (ya que Dagster no detecta cambios que hagamos en el archivo).
-
-
-# Transformaciones _____________________________________________________________________________________________
 
 COLUMNAS_NECESARIAS = [CCAA, PROV, ANYO, DENUNCIA, FEMINICIDIOS, HUERFANOS]
 
@@ -46,84 +35,41 @@ SPECS_COLUMNAS_NECESARIAS: list[SimpleColumnSpec] = [
 ]
 
 
-@dg.asset(
-    deps=[dataset_feminicidios_raw],
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_d_1_1",
-        "idioma": "esp",
-    },
-)
-def dataset_feminicidios_clean(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_1_d_1_1__feminicidios_clean__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Lectura y limpieza del dataset de feminicidios.
     Si falla, hay un problema imprevisto con el nuevo dataset.
     """    
     # Proceso de carga y limpieza común para el portal
-    df = leer_csv_pdvg(PATH_DATASET, SPECS_COLUMNAS_NECESARIAS)
+    df = leer_csv_pdvg(PATH_DATASET, SPECS_COLUMNAS_NECESARIAS, FECHAS_ACTUALIZACION)
 
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_d_1_2",
-        "idioma": "esp",
-    },
-)
-def dataset_feminicidios_cruzado(
+@dg.asset
+def f_1_d_1_2__feminicidios_cruzado__esp(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_clean,
-    ccaa_prov_pjud
+    f_1_d_1_1__feminicidios_clean__esp,
+    f_5_d_7_2__ccaa_prov_pjud__esp
 ) -> dg.Output:
     """
     Normalización del dataset de feminicidios, cruzándolo con el del IGN.
     """
     # Cargar datos
-    df = tsv_a_pandas_df(dataset_feminicidios_clean)
-    df_regional = tsv_a_pandas_df(ccaa_prov_pjud)
+    df = tsv_a_pandas_df(f_1_d_1_1__feminicidios_clean__esp)
+    df_regional = tsv_a_pandas_df(f_5_d_7_2__ccaa_prov_pjud__esp)
 
     # Cruzar regiones
     df = cruzar_regiones(context, df, df_regional)
 
-    return exportar_pandas_df(context, df)
+    # Sustituir NaNs por ceros ----------
 
-
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_h_1",
-        "idioma": "esp",
-
-        "historico": "",
-
-        "espanya": "",
-    },
-    metadata={ # Hay que especificar las visualizaciones si son mas de una
-        "visualizaciones": "dxvxm-espanya-v_1_1-esp, dxvxm-espanya-v_6_3_1-esp",
-        # "dataset_ckan": DATASET_CKAN,
-        # "nombre_ckan": "Feminicidios y huérfanos",
-        # "descripcion_ckan": "Feminicidios y huérfanos por provincia, año y presencia de denuncia previa."
-    }
-)
-def dataset_feminicidios_historico(
-    context: dg.AssetExecutionContext,
-    dataset_feminicidios_cruzado,
-    ccaa_prov_muni
-) -> dg.Output:
-    """
-    Actualizar dataset histórico de feminicidios y huérfanos.
-    """
     indicadores = [FEMINICIDIOS, HUERFANOS]
 
-    # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, dataset_feminicidios_cruzado)
-
-    # Sustituir NaNs por ceros
     df = rellenar_nans(
         df,
-        df_territorial=tsv_a_pandas_df(ccaa_prov_muni),
+        df_territorial=tsv_a_pandas_df(f_5_d_7_2__ccaa_prov_pjud__esp),
         niveles_territoriales=["CCAA", "PROV"],
         indicadores=indicadores,
         otras_variables=[DENUNCIA],
@@ -148,8 +94,33 @@ def dataset_feminicidios_historico(
 
     df = df[es_valida]
 
-    # Ordenar
-    df = df.sort_values([CCAA, PROV, ANYO, DENUNCIA])
+    # Ordenar filas ----------
+    df = df.sort_values(COLUMNAS_NECESARIAS)
+
+    return exportar_pandas_df(context, df)
+
+
+@dg.asset(
+    tags={"historico": ""},
+    metadata={ # Hay que especificar las visualizaciones si son mas de una
+        "visualizaciones": "dxvxm-espanya-v_1_1-esp, dxvxm-espanya-v_6_3_1-esp",
+        # "dataset_ckan": DATASET_CKAN,
+        # "nombre_ckan": "Feminicidios y huérfanos",
+        # "descripcion_ckan": "Feminicidios y huérfanos por provincia, año y presencia de denuncia previa."
+    }
+)
+def f_1_h_1__feminicidios_historico__esp(
+    context: dg.AssetExecutionContext,
+    f_1_d_1_2__feminicidios_cruzado__esp
+) -> dg.Output:
+    """
+    Actualizar dataset histórico de feminicidios y huérfanos.
+    """
+    # Añadir nuevos datos al histrórico
+    df = actualizar_historico(context, f_1_d_1_2__feminicidios_cruzado__esp, FECHAS_ACTUALIZACION)
+
+    # Ordenar filas
+    df = df.sort_values(COLUMNAS_NECESARIAS)
 
     return exportar_pandas_df(context, df)
 
@@ -161,24 +132,16 @@ def dataset_feminicidios_historico(
 ANYO_INICIO_CAT = 2008
 """Año de inicio recurrente para las visualizaciones del proyecto de Cataluña."""
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_1_1",
-        "idioma": "cat",
-
-        "catalunya": "",
-    },
-)
-def dataset_feminicidios_anuales_cat(
+@dg.asset(tags={"catalunya": ""})
+def v_1_1__feminicidios_anuales_catalunya__cat(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico
+    f_1_h_1__feminicidios_historico__esp
 ) -> dg.Output:
     """
-    Feminicidios en Cat por año.
+    Feminicidios anuales en Cataluña.
     """
-    df = construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(dataset_feminicidios_historico),
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
         grupos=GRUPO_CATALUNYA,
         columnas_valor=FEMINICIDIOS,
         anyo_inicio=ANYO_INICIO_CAT
@@ -192,34 +155,23 @@ def dataset_feminicidios_anuales_cat(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "v_2_1_1",
-        "idioma": "esp",
-
-        "espanya": "",
-    },
-)
-def dataset_feminicidios_pie_chart(
+@dg.asset(tags={"espanya": ""})
+def v_2_1_1__feminicidios_pie_chart__esp(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico
+    f_1_h_1__feminicidios_historico__esp
 ) -> dg.Output:
     """
-    Acumulado de feminicidios con vs sin denuncia previa.
+    Acumulado de feminicidios en España con vs sin denuncia previa.
     """
     # Cargar datos
-    df = tsv_a_pandas_df(dataset_feminicidios_historico)
+    df = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
     anyo_max = df[ANYO].max()
 
     # Seleccionar columnas
     df = df[[ANYO, DENUNCIA, FEMINICIDIOS]]
 
     # Filtrar filas
-    df = df[df[ANYO] >= ANYO_INICIO_CAT]
-
-    # Seleccionar columnas
-    df = df[[DENUNCIA, FEMINICIDIOS]]
+    df = df[df[ANYO] >= ANYO_INICIO_CAT].drop(columns=ANYO)
 
     # Agrupar por denuncia
     df = df.groupby(DENUNCIA).sum().reset_index()
@@ -238,24 +190,16 @@ def dataset_feminicidios_pie_chart(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_2_1_1",
-        "idioma": "cat",
-
-        "catalunya": "",
-    },
-)
-def dataset_feminicidios_pie_chart_cat(
+@dg.asset(tags={"catalunya": ""})
+def v_2_1_1__feminicidios_pie_chart_catalunya__cat(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico
+    f_1_h_1__feminicidios_historico__esp
 ) -> dg.Output:
     """
-    Acumulado de feminicidios con vs sin denuncia previa (CAT).
+    Acumulado de feminicidios en Cataluña con vs sin denuncia previa.
     """
     # Cargar datos
-    df = tsv_a_pandas_df(dataset_feminicidios_historico)
+    df = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
     anyo_max = df[ANYO].max()
 
     # Seleccionar columnas
@@ -287,348 +231,176 @@ def dataset_feminicidios_pie_chart_cat(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "v_2_1_2",
-        "idioma": "esp",
-
-        "espanya": "",
-    },
-)
-def dataset_feminicidios_denuncias_vs_total(
+@dg.asset(tags={"espanya": ""})
+def v_2_1_2__feminicidios_denuncias_vs_total__esp(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico
+    f_1_h_1__feminicidios_historico__esp
 ) -> dg.Output:
     """
     Feminicidios totales vs con denuncia prev. por año.
     """
     # Cargar datos
-    dataset_feminicidios = tsv_a_pandas_df(dataset_feminicidios_historico)
+    df = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
 
     # Seleccionar columnas
-    df_select = dataset_feminicidios[[ANYO, DENUNCIA, FEMINICIDIOS]]
+    df = df[[ANYO, DENUNCIA, FEMINICIDIOS]]
 
     # Filtrar filas
-    df_combo = df_select[df_select[ANYO] >= ANYO_INICIO_CAT]
+    df = df[df[ANYO] >= ANYO_INICIO_CAT]
 
     # Agrupar por año y denuncia
-    df_combo = df_combo.groupby([ANYO, DENUNCIA]).sum().reset_index()
+    df = df.groupby([ANYO, DENUNCIA]).sum().reset_index()
 
     # Por un lado, buscar los totales
-    df_totales = df_combo.drop(columns=DENUNCIA).groupby([ANYO]).sum().reset_index() \
+    df_totales = df.drop(columns=DENUNCIA).groupby([ANYO]).sum().reset_index() \
         .rename(columns={FEMINICIDIOS: "Total víctimas"}).fillna(0).astype(int)
 
     # Por otro, buscar los casos con denuncia
-    df_denuncia = df_combo[df_combo[DENUNCIA] == "Sí"] \
+    df_denuncia = df[df[DENUNCIA] == "Sí"] \
         .drop(columns=DENUNCIA).groupby([ANYO]).sum().reset_index() \
         .rename(columns={FEMINICIDIOS: "Había denuncia"}).fillna(0).astype(int)
 
     # Hacer el join con los años
-    df_combo = df_totales.merge(df_denuncia, on=ANYO, how="left")
-
-    # Generar la serie completa de años
-    anyos = range(ANYO_INICIO_CAT, int(df_select[ANYO].max()) + 1)
-
-    # Reindexar para incluir todos los años
-    df_combo = (
-        df_combo
-        .set_index(ANYO)
-        .reindex(anyos, fill_value=0)
-        .rename_axis(ANYO)
-        .reset_index()
-    )
-
-    # Asegurar que los valores sean enteros
-    df_combo = df_combo.fillna(0).astype(int)
-
-    return exportar_pandas_df(context, df_combo)
-
-
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_2_1_2",
-        "idioma": "cat",
-
-        "catalunya": "",
-    },
-)
-def dataset_feminicidios_denuncias_vs_total_cat(
-    context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico
-) -> dg.Output:
-    """
-    Feminicidios totales vs con denuncia prev. por año (CAT).
-    """
-    # Cargar datos
-    dataset_feminicidios = tsv_a_pandas_df(dataset_feminicidios_historico)
-
-    # Seleccionar columnas
-    df_select = dataset_feminicidios[[ANYO, CCAA, COD_CCAA, DENUNCIA, FEMINICIDIOS]]
-
-    # Filtrar filas
-    df_cat = df_select[
-        (df_select[ANYO] >= ANYO_INICIO_CAT) &
-        (df_select[COD_CCAA].astype("Int64") == COD_CATALUNYA)
-    ]
-
-    # Agrupar por año y denuncia
-    df_combo = df_cat.groupby([ANYO, DENUNCIA]).sum().reset_index().drop(columns=[CCAA, COD_CCAA])
-
-    # Por un lado, buscar los totales
-    df_totales = df_combo.drop(columns=DENUNCIA).groupby([ANYO]).sum().reset_index() \
-        .rename(columns={FEMINICIDIOS: "Total víctimes"}).fillna(0).astype(int)
-
-    # Por otro, buscar los casos con denuncia
-    df_denuncia = df_combo[df_combo[DENUNCIA] == "Sí"] \
-        .drop(columns=DENUNCIA).groupby([ANYO]).sum().reset_index() \
-        .rename(columns={FEMINICIDIOS: "Hi havia denúncia"}).fillna(0).astype(int)
-
-    # Hacer el join con los años
-    df_combo = df_totales.merge(df_denuncia, on=ANYO, how="left")
-
-    # Generar la serie completa de años
-    anyos = range(ANYO_INICIO_CAT, int(df_select[ANYO].max()) + 1)
-
-    # Reindexar para incluir todos los años
-    df_combo = (
-        df_combo
-        .set_index(ANYO)
-        .reindex(anyos, fill_value=0)
-        .rename_axis(ANYO)
-        .reset_index()
-    )
-
-    # Asegurar que los valores sean enteros
-    df_combo = df_combo.fillna(0).astype(int)
-
-    return exportar_pandas_df(context, df_combo)
-
-
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "v_1_4_1",
-        "idioma": "esp",
-
-        "espanya": "",
-    },
-)
-def dataset_victimas_vg_por_millon_mujeres(
-    context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    geometrias_ccaa,
-    poblacion_ine_historico
-) -> dg.Output:
-    """
-    Víctimas mortales por VdG por millón de mujeres.
-    """
-    # Cargar datos
-    dataset_feminicidios = tsv_a_pandas_df(dataset_feminicidios_historico)
-    geometrias_ccaa = tsv_a_pandas_df(geometrias_ccaa)
-    df_poblacion = tsv_a_pandas_df(poblacion_ine_historico)
-
-    # Seleccionar columnas
-
-    # Filtrar población ------------------------------
-    
-    # Buscar año común más reciente
-    context.log.info(
-        f"Año más reciente - Población: {df_poblacion[ANYO].max()}, "
-        f"Feminicidios: {dataset_feminicidios[ANYO].max()}"
-    )
-
-    anyos_comunes = set(df_poblacion[ANYO].dropna().unique()) & set(
-        dataset_feminicidios[ANYO].dropna().unique()
-    )
-
-    if not anyos_comunes:
-        raise ValueError("No hay ningún año en común entre el histórico de población y el de feminicidios.")
-
-    ultimo_anyo = max(anyos_comunes)
-    nombre_columna_mujeres = f"Mujeres en {ultimo_anyo}"
-
-    # Seleccionar y renombrar columnas
-    df_poblacion = df_poblacion[[ANYO, "Valor", "Edades", "Sexo", CCAA, COD_CCAA]] \
-        .rename(columns={"Valor": nombre_columna_mujeres})
-
-    # Filtrar filas
-    df_poblacion = df_poblacion[
-        (df_poblacion[ANYO] == ultimo_anyo) 
-        & (df_poblacion["Edades"] == "Todas las edades")
-        & (df_poblacion["Sexo"] == "Mujeres")
-    ].drop(columns=[ANYO, "Edades", "Sexo"])
-
-    # Agrupar por CCAA
-    df_poblacion = df_poblacion.groupby([CCAA, COD_CCAA]).sum().reset_index()
-
-    # Filtrar feminicidios ------------------------------
-
-    # Seleccionar columnas
-    df = dataset_feminicidios[[ANYO, CCAA, COD_CCAA, FEMINICIDIOS]]
-
-    # Filtrar filas
-    df = df[
-        df[ANYO] >= ANYO_INICIO_CAT
-    ].drop(columns=ANYO)
-
-    # Agrupar por año y CCAA
-    df = df.groupby([CCAA, COD_CCAA]).sum().reset_index()
-    
-    # Juntar información ------------------------------
-
-    df = df.merge(
-        df_poblacion,
-        how="left",
-        on=COD_CCAA
-    ).merge(
-        geometrias_ccaa,
-        how="left",
-        on=COD_CCAA
-    ).drop(columns=[COD_CCAA, "nationalcode"]) \
-     .rename(columns={FEMINICIDIOS: "Total de víctimas mortales"})
-
-    df = df.copy()
-    df["Tasa por millón de mujeres"] = df["Total de víctimas mortales"] / df[nombre_columna_mujeres] * 1e6
-    df = df[[
-        "geometry",
-        CCAA,
-        "Total de víctimas mortales",
-        "Tasa por millón de mujeres",
-        nombre_columna_mujeres
-    ]]
+    df = df_totales.merge(df_denuncia, on=ANYO, how="left")
 
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_1_5_1",
-        "idioma": "cat",
-
-        "catalunya": ""
-    },
-)
-def v_1_5_1_victimes_vg_per_100k_dones_cat(
+@dg.asset(tags={"catalunya": ""})
+def v_2_1_2__feminicidios_denuncias_vs_total_catalunya__cat(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    geometrias_prov,
-    poblacion_ine_historico,
+    f_1_h_1__feminicidios_historico__esp
+) -> dg.Output:
+    """
+    Feminicidios en Cataluña totales vs con denuncia prev. por año.
+    """
+    # Cargar datos
+    df = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
+
+    # Seleccionar columnas
+    df = df[[ANYO, CCAA, COD_CCAA, DENUNCIA, FEMINICIDIOS]]
+
+    # Filtrar filas
+    df = df[
+        (df[ANYO] >= ANYO_INICIO_CAT) &
+        (df[COD_CCAA].astype("Int64") == COD_CATALUNYA)
+    ]
+
+    # Agrupar por año y denuncia
+    df = df.groupby([ANYO, DENUNCIA]).sum().reset_index().drop(columns=[CCAA, COD_CCAA])
+
+    # Por un lado, buscar los totales
+    df_totales = df.drop(columns=DENUNCIA).groupby([ANYO]).sum().reset_index() \
+        .rename(columns={FEMINICIDIOS: "Total víctimes"}).fillna(0).astype(int)
+
+    # Por otro, buscar los casos con denuncia
+    df_denuncia = df[df[DENUNCIA] == "Sí"] \
+        .drop(columns=DENUNCIA).groupby([ANYO]).sum().reset_index() \
+        .rename(columns={FEMINICIDIOS: "Hi havia denúncia"}).fillna(0).astype(int)
+
+    # Hacer el join con los años
+    df = df_totales.merge(df_denuncia, on=ANYO, how="left")
+
+    return exportar_pandas_df(context, df.rename(columns=TRADUCTOR_ESP_CAT))
+
+
+@dg.asset(tags={"espanya": ""})
+def v_1_4_1__victimas_vg_por_millon_mujeres__esp(
+    context: dg.AssetExecutionContext,
+    f_1_h_1__feminicidios_historico__esp,
+    f_11_d_1_1__geometrias_ccaa__esp,
+    f_4_h_2__poblacion_ine_historico__esp
+) -> dg.Output:
+    """
+    Víctimas mortales por VdG por millón de mujeres.
+    """
+    df = construir_acumulado_tasa_territorial(
+        context=context,
+
+        df_indicador=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
+        df_poblacion=tsv_a_pandas_df(f_4_h_2__poblacion_ine_historico__esp),
+        df_geometrias=tsv_a_pandas_df(f_11_d_1_1__geometrias_ccaa__esp),
+
+        col_indicador=FEMINICIDIOS,
+
+        modo_poblacion="mujeres",
+        modo_territorio="CCAA",
+        anyo_inicio=ANYO_INICIO_CAT,
+
+        nombres_columnas={
+            "esp": {
+                "nombre_col_total": "Total de víctimas mortales ({rango})",
+                "nombre_col_tasa": "Tasa por millón de mujeres ({rango})",
+                "nombre_col_poblacion": "Número de mujeres ({anyo})",
+            },
+        },
+    )["esp"]
+
+    return exportar_pandas_df(context, df)
+
+
+@dg.asset(tags={"catalunya": ""})
+def v_1_5_1__victimes_vg_per_100k_dones__cat(
+    context: dg.AssetExecutionContext,
+    f_1_h_1__feminicidios_historico__esp,
+    f_11_d_1_2__geometrias_prov__esp,
+    f_4_h_2__poblacion_ine_historico__esp,
 ) -> dg.Output:
     """
     Víctimes mortals per VdG per 100.000 dones per província a Catalunya.
     """
     # Cargar datos
-    dataset_feminicidios = tsv_a_pandas_df(dataset_feminicidios_historico)
-    df_geometrias = tsv_a_pandas_df(geometrias_prov)
-    df_poblacion = tsv_a_pandas_df(poblacion_ine_historico)
+    dataset_feminicidios = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
+    df_poblacion = tsv_a_pandas_df(f_4_h_2__poblacion_ine_historico__esp)
+    df_geometrias = tsv_a_pandas_df(f_11_d_1_2__geometrias_prov__esp)
 
-    # Buscar año común más reciente
-    max_anyo_poblacion = df_poblacion[ANYO].max()
-    max_anyo_feminicidios = dataset_feminicidios[ANYO].max()
-    context.log.info(
-        f"Any més recent - Població: {max_anyo_poblacion}, "
-        f"Feminicidis: {max_anyo_feminicidios}"
-    )
+    # Filtrar provincias
+    dataset_feminicidios = dataset_feminicidios[dataset_feminicidios[COD_CCAA] == COD_CATALUNYA]
+    df_poblacion = df_poblacion[df_poblacion[COD_CCAA] == COD_CATALUNYA]
+    df_geometrias = df_geometrias[df_geometrias[COD_PROV].isin(CODS_PROV_CATALUNYA)] # No tiene COD_CCAA
 
-    anyos_comunes = set(df_poblacion[ANYO].dropna().unique()) & set(
-        dataset_feminicidios[ANYO].dropna().unique()
-    )
-    if not anyos_comunes:
-        raise ValueError("No hi ha cap any en comú entre l'històric de població i el de feminicidis.")
-
-    ultimo_anyo = int(max(anyos_comunes))
-    col_poblacion = f"Població dones {ultimo_anyo}"
-    col_victimes = f"Total de víctimes mortals ({ANYO_INICIO_CAT}-{ultimo_anyo})"
     col_tasa = "Taxa per 100.000 dones"
 
-    # Filtrar población de mujeres del último año común en Cataluña
-    df_pob_cat = df_poblacion[
-        (df_poblacion[ANYO] == ultimo_anyo)
-        & (df_poblacion["Edades"] == "Todas las edades")
-        & (df_poblacion["Sexo"] == "Mujeres")
-        & (df_poblacion[COD_CCAA].astype("Int64") == COD_CATALUNYA)
-    ].copy()
+    df = construir_acumulado_tasa_territorial(
+        context=context,
 
-    df_pob_prov = (
-        df_pob_cat.groupby([COD_PROV, PROV], as_index=False)[["Valor"]]
-        .sum()
-        .rename(columns={"Valor": col_poblacion})
-    )
+        df_indicador=dataset_feminicidios,
+        df_poblacion=df_poblacion,
+        df_geometrias=df_geometrias,
 
-    # Filtrar y sumar feminicidios en Cataluña desde ANYO_INICIO_CAT hasta ultimo_anyo
-    df_fem_cat = dataset_feminicidios[
-        (dataset_feminicidios[ANYO] >= ANYO_INICIO_CAT)
-        & (dataset_feminicidios[ANYO] <= ultimo_anyo)
-        & (dataset_feminicidios[COD_CCAA].astype("Int64") == COD_CATALUNYA)
-    ].copy()
+        col_indicador=FEMINICIDIOS,
 
-    df_fem_prov = (
-        df_fem_cat.groupby([COD_PROV, PROV], as_index=False)[[FEMINICIDIOS]]
-        .sum()
-        .rename(columns={FEMINICIDIOS: col_victimes})
-    )
+        modo_poblacion="mujeres",
+        modo_territorio="PROV",
+        anyo_inicio=ANYO_INICIO_CAT,
 
-    # Partir de las 4 provincias de Cataluña para no perder ninguna con 0 casos
-    base_prov = df_pob_prov[[COD_PROV]].drop_duplicates().copy()
+        nombres_columnas={
+            "cat": {
+                "nombre_col_total": "Total de víctimas mortales ({rango})",
+                "nombre_col_tasa": col_tasa,
+                "nombre_col_poblacion": "Nombre de dones ({anyo})",
+            },
+        },
+    )["cat"]
 
-    df = (
-        base_prov.merge(
-            df_fem_prov[[COD_PROV, col_victimes]],
-            on=COD_PROV,
-            how="left",
-        )
-        .merge(
-            df_pob_prov[[COD_PROV, col_poblacion]],
-            on=COD_PROV,
-            how="left",
-        )
-        .merge(
-            df_geometrias,
-            on=COD_PROV,
-            how="left",
-        )
-    )
-
-    df[col_victimes] = df[col_victimes].fillna(0).astype(int)
-    df[col_poblacion] = df[col_poblacion].astype(int)
-    df[col_tasa] = (df[col_victimes] / df[col_poblacion]) * 1e5
-
-    df = df.rename(columns={PROV: PROV_CAT})[
-        [
-            "geometry",
-            PROV_CAT,
-            col_tasa,
-            col_victimes,
-            col_poblacion,
-        ]
-    ].sort_values(PROV_CAT, ignore_index=True)
+    # Pasar de tasa por millón a tasa por 100.000
+    df[col_tasa] = df[col_tasa] / 10
 
     return exportar_pandas_df(context, df)
 
 
 ANYO_INICIO_V_1_1_TENERIFE = 2010
 
-@dg.asset(
-    tags={
-        "proyecto": "tenerife",
-        "codigo": "v_1_1",
-        "idioma": "esp",
-
-        "tenerife": ""
-    },
-)
-def evolucion_feminicidios_tenerife(
+@dg.asset(tags={"tenerife": ""})
+def v_1_1__evolucion_feminicidios_tenerife__esp(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
+    f_1_h_1__feminicidios_historico__esp
 ) -> dg.Output:
     """
     Evolución anual de feminicidios en Las Palmas, Santa Cruz de Tenerife, Canarias y España.
     """
-    df = construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(dataset_feminicidios_historico),
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
         grupos=GRUPOS_TENERIFE_PROVINCIAS,
         columnas_valor=FEMINICIDIOS,
         anyo_inicio=ANYO_INICIO_V_1_1_TENERIFE
@@ -642,24 +414,16 @@ def evolucion_feminicidios_tenerife(
 ANYO_INICIO_HUERFANOS = 2013
 """Año de inicio recurrente para el indicador de huérfanos."""
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "v_6_3_2",
-        "idioma": "esp",
-
-        "espanya": "",
-    },
-)
-def dataset_huerfanos_line_chart(
+@dg.asset(tags={"espanya": ""})
+def v_6_3_2__huerfanos_x_ccaa_x_anyo__esp(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico
+    f_1_h_1__feminicidios_historico__esp
 ) -> dg.Output:
     """
     Huérfanos por CCAA y año.
     """
-    df = construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(dataset_feminicidios_historico),
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
         grupos=grupos_ccaa(incluir_ceuta_y_melilla=True),
         columnas_valor=HUERFANOS,
         anyo_inicio=ANYO_INICIO_HUERFANOS
@@ -670,16 +434,10 @@ def dataset_huerfanos_line_chart(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_6_3",
-        "idioma": "cat",
-    },
-)
-def dataset_huerfanos_line_chart_cat(
+@dg.asset(tags={"catalunya": ""})
+def v_6_3__huerfanos_line_chart__cat(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico
+    f_1_h_1__feminicidios_historico__esp
 ) -> dg.Output:
     """
     Huérfanos por año en Cat, Esp y media Esp.
@@ -689,8 +447,8 @@ def dataset_huerfanos_line_chart_cat(
         GRUPO_ESPANYA,
     ]
 
-    df = construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(dataset_feminicidios_historico),
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
         grupos=grupos,
         columnas_valor=HUERFANOS,
         anyo_inicio=ANYO_INICIO_HUERFANOS
@@ -708,48 +466,28 @@ def dataset_huerfanos_line_chart_cat(
 @dg.multi_asset(
     outs={
         "esp": dg.AssetOut(
-            key="tasa_huerfanos_denuncia_vs_total_esp",
-            tags={
-                "proyecto": "espanya",
-                "codigo": "v_6_5_1",
-                "idioma": "esp",
-
-                "espanya": "",
-            },
-            metadata={
-                "Nota": "Usar geometrías CCAA en Regions geometry"
-            },
+            key="v_6_5_1__tasa_huerfanos_denuncia_vs_total__esp",
+            tags={"espanya": ""},
+            metadata={"Nota": "Usar geometrías CCAA en Regions geometry"},
         ),
         "cat": dg.AssetOut(
-            key="tasa_huerfanos_denuncia_vs_total_cat",
-            tags={
-                "proyecto": "catalunya",
-                "codigo": "v_6_6_1",
-                "idioma": "cat",
-
-                "catalunya": "",
-            },
-            metadata={
-                "Nota": "Usar geometrías CCAA en Regions geometry"
-            },
+            key="v_6_6_1__tasa_huerfanos_denuncia_vs_total__cat",
+            tags={"catalunya": ""},
+            metadata={"Nota": "Usar geometrías CCAA en Regions geometry"},
         ),
     },
 )
 def tasa_huerfanos_denuncia_vs_total(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
+    f_1_h_1__feminicidios_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     % menores huérfanos con denuncia previa por CCAA (ES y CA).
     """
-    df = tsv_a_pandas_df(dataset_feminicidios_historico)
+    # Cargar df principal
+    df = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
 
-    indicador = HUERFANOS
-    denuncia = DENUNCIA
-
-    df = df[df[ANYO] >= ANYO_INICIO_HUERFANOS].copy()
-    df[indicador] = df[indicador].fillna(0).astype(int)
-
+    # Nombres de columnas
     intervalo = f"{ANYO_INICIO_HUERFANOS}-{df[ANYO].max()}"
 
     col_total_esp = f"Total menores huérfanos ({intervalo})"
@@ -759,58 +497,48 @@ def tasa_huerfanos_denuncia_vs_total(
     col_total_cat = f"Total menors orfes ({intervalo})"
     col_denuncia_cat = f"Menors orfes amb denúncia prèvia ({intervalo})"
     col_pct_cat = "% menors orfes amb denúncia prèvia"
-
-    total_por_ccaa = (
-        df
-        .groupby(CCAA)[indicador]
-        .sum()
-        .rename(col_total_esp)
+    
+    # Agregar por CCAA: total de huérfanos y huérfanos con denuncia previa
+    df = (
+        df.assign(_huerf_denuncia=df[HUERFANOS].where(df[DENUNCIA] == "Sí", 0))
+        .groupby([CCAA, ANYO], as_index=False)
+        .agg(
+            **{
+                col_total_esp: (HUERFANOS, "sum"),
+                col_denuncia_esp: ("_huerf_denuncia", "sum"),
+            }
+        )
     )
 
-    denuncia_por_ccaa = (
-        df[df[denuncia] == "Sí"]
-        .groupby(CCAA)[indicador]
-        .sum()
-        .rename(col_denuncia_esp)
+    df = tasa_categorica(
+        df=df,
+        columna_principal=CCAA,
+        columnas_valor=(col_total_esp, col_denuncia_esp),
+        anyo_inicio=ANYO_INICIO_HUERFANOS,
+        funcion_serie=lambda df: formato_porcentaje_series(df[col_denuncia_esp], df[col_total_esp]),
     )
 
-    df_esp = (
-        total_por_ccaa
-        .to_frame()
-        .join(denuncia_por_ccaa, how="left")
-        .fillna({col_denuncia_esp: 0})
-        .astype({col_total_esp: int, col_denuncia_esp: int})
-        .reset_index()
-    )
+    # Renombrar / traducir
 
-    df_esp[col_pct_esp] = df_esp.apply(
-        lambda row: (
-            f"{(row[col_denuncia_esp] / row[col_total_esp]) * 100:.2f}".replace(".", ",") + "%"
-            if row[col_total_esp] > 0
-            else "0,00%"
-        ),
-        axis=1,
-    )
+    df = df[[CCAA, col_total_esp, col_denuncia_esp, CALCULO]].rename(columns={
+        CALCULO: col_pct_esp
+    })
 
-    df_cat = df_esp.rename(columns={
-        CCAA: CCAA_CAT,
+    df_cat = df.rename(columns={
+        **TRADUCTOR_ESP_CAT,
         col_total_esp: col_total_cat,
         col_denuncia_esp: col_denuncia_cat,
         col_pct_esp: col_pct_cat,
     })
 
     yield from exportar_varios_pandas_df(context, {
-        "esp": df_esp,
+        "esp": df,
         "cat": df_cat,
     })
 
 
 @dg.asset(
     tags={
-        "proyecto": "generico",
-        "codigo": "v_6_5_2__v_6_6_2",
-        "idioma": "esp",
-
         "espanya": "",
         "catalunya": "",
     },
@@ -818,158 +546,102 @@ def tasa_huerfanos_denuncia_vs_total(
         "visualizaciones": "dxvxm-espanya-v_6_5_2-esp, dxvxm-catalunya-v_6_6_2-cat",
     }
 )
-def tasa_huerfanos_denuncia_por_anyo_ccaa(
+def v_6_5_2__v_6_6_2__tasa_huerfanos_denuncia_por_anyo_ccaa__esp(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
+    f_1_h_1__feminicidios_historico__esp,
 ) -> dg.Output:
     """
     % menores huérfanos con denuncia previa por año y CCAA.
     """
-    df = tsv_a_pandas_df(dataset_feminicidios_historico)
+    def funcion_tasa_denuncia_previa(df: pd.DataFrame) -> pd.Series:
+        """Devuelve el porcentaje anual de casos con denuncia previa sobre el total."""
+        anyo = df.index.get_level_values(ANYO)
+        es_denuncia = df.index.get_level_values(DENUNCIA) == "Sí"
 
-    indicador = HUERFANOS
-    denuncia = DENUNCIA
+        valores = df[HUERFANOS].fillna(0)
+        total = valores.groupby(anyo).sum()
+        con_denuncia = valores.where(es_denuncia, 0).groupby(anyo).sum()
 
-    df = df[df[ANYO] >= ANYO_INICIO_HUERFANOS].copy()
-    df[indicador] = df[indicador].fillna(0).astype(int)
+        pct = con_denuncia.div(total.replace(0, float("nan"))).mul(100)
+        return pct.round(2)
 
-    total_por_anyo_ccaa = (
-        df
-        .groupby([CCAA, ANYO])[indicador]
-        .sum()
-        .rename("total")
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
+        grupos=grupos_ccaa(incluir_ceuta_y_melilla=True),
+        columnas_valor=HUERFANOS,
+        columnas_categorias=DENUNCIA,
+        funcion_serie_anual=funcion_tasa_denuncia_previa,
+        anyo_inicio=ANYO_INICIO_HUERFANOS
     )
 
-    denuncia_por_anyo_ccaa = (
-        df[df[denuncia] == "Sí"]
-        .groupby([CCAA, ANYO])[indicador]
-        .sum()
-        .rename("denuncia")
+    # Trasponer
+    df = (
+        df.set_index(df.columns[0])     # 1. La 1.ª columna pasa a índice
+        .T                              # 2. Se traspone
+        .reset_index(names="campo")     # 3. Los antiguos nombres vuelven como 1.ª columna
     )
 
-    resumen = (
-        total_por_anyo_ccaa
-        .to_frame()
-        .join(denuncia_por_anyo_ccaa, how="left")
-        .fillna({"denuncia": 0})
-        .astype({"total": int, "denuncia": int})
-        .reset_index()
-    )
-
-    # Porcentaje por CCAA y año; NaN cuando no hay menores huérfanos en ese año/CCAA
-    resumen["pct"] = (
-        (resumen["denuncia"] / resumen["total"].replace(0, float("nan"))) * 100
-    ).round(1)
-
-    pivote = (
-        resumen
-        .pivot(index=CCAA, columns=ANYO, values="pct")
-        .rename_axis(None, axis=1)
-        .reset_index()
-        .rename(columns={CCAA: "CCAA"})
-    )
-
-    anyo_cols = [col for col in pivote.columns if col != "CCAA"]
-    pivote[anyo_cols] = pivote[anyo_cols].apply(
-        lambda col: col.map(
-            lambda v: "" if pd.isna(v) else f"{v:g}".replace(".", ",")
-        )
-    )
-
-    return exportar_pandas_df(context, pivote)
+    return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_6_7",
-        "idioma": "cat",
-
-        "catalunya": "",
-    },
-)
-def tasa_huerf_x_denuncia_previa_total_prov_cat(
+@dg.asset(tags={"catalunya": ""})
+def v_6_7__tasa_huerf_x_denuncia_previa_total_prov__cat(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    geometrias_prov,
+    f_1_h_1__feminicidios_historico__esp,
+    f_11_d_1_2__geometrias_prov__esp,
 ) -> dg.Output:
     """
     % huérfanos con denuncia previa vs total en Cat., por provincia.
     """
-    indicador = HUERFANOS
-    denuncia = DENUNCIA
-
     col_total = "Menors orfes"
     col_denuncia = "Menors orfes amb denúncia prèvia"
     col_pct = "% menors orfes amb denúncia prèvia"
 
-    df = tsv_a_pandas_df(dataset_feminicidios_historico)
-    df = df[
-        (df[PROV].isin(PROVINCIES_CAT)) & (df[ANYO] >= ANYO_INICIO_HUERFANOS)
-    ].copy()
-    df[indicador] = df[indicador].fillna(0).astype(int)
+    df = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
+    geometrias_prov = tsv_a_pandas_df(f_11_d_1_2__geometrias_prov__esp)
 
-    total_prov = (
-        df.groupby(PROV)[indicador]
-        .sum()
-        .rename(col_total)
+    # Filtrar provincias
+    df = df[df[PROV].isin(PROVINCIES_CAT)]
+    geom_cat = geometrias_prov[geometrias_prov[PROV].isin(PROVINCIES_CAT)]
+
+    # Agregar por provincia: total de huérfanos y huérfanos con denuncia previa
+    df = (
+        df.assign(_huerf_denuncia=df[HUERFANOS].where(df[DENUNCIA] == "Sí", 0))
+        .groupby([PROV, COD_PROV, ANYO], as_index=False)
+        .agg(
+            **{
+                col_total: (HUERFANOS, "sum"),
+                col_denuncia: ("_huerf_denuncia", "sum"),
+            }
+        )
     )
 
-    denuncia_prov = (
-        df[df[denuncia] == "Sí"]
-        .groupby(PROV)[indicador]
-        .sum()
-        .rename(col_denuncia)
+    df = tasa_categorica(
+        df=df,
+        columna_principal=PROV,
+        columnas_valor=(col_total, col_denuncia),
+        anyo_inicio=ANYO_INICIO_HUERFANOS,
+        df_geometrias=geom_cat,
+        funcion_serie=lambda df: formato_porcentaje_series(df[col_denuncia], df[col_total]),
     )
 
-    resumen_prov = (
-        pd.DataFrame({PROV: PROVINCIES_CAT})
-        .merge(total_prov, on=PROV, how="left")
-        .merge(denuncia_prov, on=PROV, how="left")
-        .fillna({col_total: 0, col_denuncia: 0})
-        .astype({col_total: int, col_denuncia: int})
-    )
+    # Renombrar / traducir
+    df = df[[GEOMETRY, PROV, CALCULO, col_total, col_denuncia]].rename(columns={
+        **TRADUCTOR_ESP_CAT,
+        CALCULO: col_pct
+    })
 
-    pct = (
-        resumen_prov[col_denuncia]
-        / resumen_prov[col_total].replace(0, float("nan"))
-        * 100
-    ).round(2)
+    return exportar_pandas_df(context, df)
 
-    resumen_prov[col_pct] = pct.map(
-        lambda v: "" if pd.isna(v) else f"{str(round(float(v), 2)).replace('.', ',')}%"
-    )
-
-    df_geom = tsv_a_pandas_df(geometrias_prov)
-    df_geom_cat = df_geom[df_geom[PROV].isin(PROVINCIES_CAT)][["geometry", PROV]].copy()
-
-    df_final = df_geom_cat.merge(resumen_prov, on=PROV, how="left")[
-        ["geometry", PROV, col_pct, col_total, col_denuncia]
-    ]
-    df_final[col_total] = df_final[col_total].astype(int)
-    df_final[col_denuncia] = df_final[col_denuncia].astype(int)
-
-    return exportar_pandas_df(context, df_final)
-
-
-# Mapas coropléticos de tasas (6.6, 6.7, 6.8, 6.10, 1.2, 6.11) -------------------------------------------------
 
 ANYO_INICIO_V_1_2_TENERIFE = 2015
 
-@dg.asset(
-    tags={
-        "proyecto": "tenerife",
-        "codigo": "v_1_2",
-        "idioma": "esp",
-
-        "tenerife": "",
-    },
-)
-def tasa_feminicidios_millon_mujeres_prov(
+@dg.asset(tags={"tenerife": ""})
+def v_1_2__tasa_feminicidios_millon_mujeres_prov__esp(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    poblacion_ine_historico,
-    geometrias_prov
+    f_1_h_1__feminicidios_historico__esp,
+    f_4_h_2__poblacion_ine_historico__esp,
+    f_11_d_1_2__geometrias_prov__esp
 ) -> dg.Output:
     """
     Tasa de feminicidios por millón de mujeres por PROV.
@@ -978,9 +650,9 @@ def tasa_feminicidios_millon_mujeres_prov(
     df = construir_acumulado_tasa_territorial(
         context=context,
 
-        df_indicador=tsv_a_pandas_df(dataset_feminicidios_historico),
-        df_poblacion=tsv_a_pandas_df(poblacion_ine_historico),
-        df_geometrias=tsv_a_pandas_df(geometrias_prov),
+        df_indicador=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
+        df_poblacion=tsv_a_pandas_df(f_4_h_2__poblacion_ine_historico__esp),
+        df_geometrias=tsv_a_pandas_df(f_11_d_1_2__geometrias_prov__esp),
 
         col_indicador=FEMINICIDIOS,
 
@@ -1003,34 +675,26 @@ def tasa_feminicidios_millon_mujeres_prov(
 @dg.multi_asset(
     outs={
         "esp": dg.AssetOut(
-            key="huerfanas_por_millon_mujeres_ccaa_esp",
-            tags={
-                "proyecto": "espanya", 
-                "codigo": "v_6_6_1", 
-                "idioma": "esp"
-            },
+            key="v_6_6_1__huerfanas_por_millon_mujeres_ccaa__esp",
+            tags={"espanya": ""},
         ),
         "cat": dg.AssetOut(
-            key="huerfanas_por_millon_mujeres_ccaa_cat",
-            tags={
-                "proyecto": "catalunya", 
-                "codigo": "v_6_8_1", 
-                "idioma": "cat"
-            },
+            key="v_6_8_1__huerfanas_por_millon_mujeres_ccaa__cat",
+            tags={"catalunya": ""},
         ),
     }
 )
 def huerfanas_por_millon_mujeres_ccaa(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    geometrias_ccaa,
-    poblacion_ine_historico,
+    f_1_h_1__feminicidios_historico__esp,
+    f_11_d_1_1__geometrias_ccaa__esp,
+    f_4_h_2__poblacion_ine_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     dfs = construir_acumulado_tasa_territorial(
         context=context,
-        df_indicador=tsv_a_pandas_df(dataset_feminicidios_historico),
-        df_poblacion=tsv_a_pandas_df(poblacion_ine_historico),
-        df_geometrias=tsv_a_pandas_df(geometrias_ccaa),
+        df_indicador=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
+        df_poblacion=tsv_a_pandas_df(f_4_h_2__poblacion_ine_historico__esp),
+        df_geometrias=tsv_a_pandas_df(f_11_d_1_1__geometrias_ccaa__esp),
         col_indicador=HUERFANOS,
         modo_poblacion="mujeres",
         modo_territorio="CCAA",
@@ -1054,38 +718,26 @@ def huerfanas_por_millon_mujeres_ccaa(
 @dg.multi_asset(
     outs={
         "esp": dg.AssetOut(
-            key="huerfanas_por_millon_menores_ccaa_esp",
-            tags={
-                "proyecto": "espanya", 
-                "codigo": "v_6_7_1", 
-                "idioma": "esp",
-
-                "espanya": "",
-            },
+            key="v_6_7_1__huerfanas_por_millon_menores_ccaa__esp",
+            tags={"espanya": ""},
         ),
         "cat": dg.AssetOut(
-            key="huerfanas_por_millon_menores_ccaa_cat",
-            tags={
-                "proyecto": "catalunya", 
-                "codigo": "v_6_10_1", 
-                "idioma": "cat",
-
-                "catalunya": "",
-            },
+            key="v_6_10_1__huerfanas_por_millon_menores_ccaa__cat",
+            tags={"catalunya": ""},
         ),
     }
 )
 def huerfanas_por_millon_menores_ccaa(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    geometrias_ccaa,
-    poblacion_ine_historico,
+    f_1_h_1__feminicidios_historico__esp,
+    f_11_d_1_1__geometrias_ccaa__esp,
+    f_4_h_2__poblacion_ine_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     dfs = construir_acumulado_tasa_territorial(
         context=context,
-        df_indicador=tsv_a_pandas_df(dataset_feminicidios_historico),
-        df_poblacion=tsv_a_pandas_df(poblacion_ine_historico),
-        df_geometrias=tsv_a_pandas_df(geometrias_ccaa),
+        df_indicador=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
+        df_poblacion=tsv_a_pandas_df(f_4_h_2__poblacion_ine_historico__esp),
+        df_geometrias=tsv_a_pandas_df(f_11_d_1_1__geometrias_ccaa__esp),
         col_indicador=HUERFANOS,
         modo_poblacion="menores",
         modo_territorio="CCAA",
@@ -1128,7 +780,13 @@ def _construir_tasa_anual_ccaa(
     fem_filt[ANYO] = fem_filt[ANYO].astype(int)
 
     huerf_anual = fem_filt.groupby([CCAA, COD_CCAA, ANYO], as_index=False)[HUERFANOS].sum()
-    pob_anual = filtrar_poblacion_territorios(df_pob, modo_poblacion=modo, col_territorio=CCAA, col_codigo=COD_CCAA, anyos=anyos).drop(
+    pob_anual = filtrar_poblacion_territorios(
+        df_pob,
+        modo_poblacion=modo,
+        col_territorio=CCAA,
+        col_codigo=COD_CCAA,
+        anyos=anyos
+    ).drop(
         columns=[CCAA]
     )
 
@@ -1152,26 +810,22 @@ def _construir_tasa_anual_ccaa(
 
 @dg.asset(
     tags={
-        "proyecto": "generico", 
-        "codigo": "v_6_6_2", 
-        "idioma": "esp",
-
+        "espanya": "",
+        "catalunya": "",
     },
     metadata={ # Hay que especificar las visualizaciones si son mas de una
         "visualizaciones": "dxvxm-espanya-v_6_6_2-esp, dxvxm-catalunya-v_6_8_2-cat",
-        # dxvxm-catalunya-v_6_8_2-cat no debería de existir porque es la misma pero se usa otro código
-            # Deberían ser ambas dxvxm-generico-v_6_6_2 (con -esp y -cat)
     }
 )
-def evolucion_huerfanas_millon_mujeres_ccaa_esp(
+def v_6_6_2_v_6_8_2__evolucion_huerfanas_millon_mujeres_ccaa__esp(   # __esp ?
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    poblacion_ine_historico,
+    f_1_h_1__feminicidios_historico__esp,
+    f_4_h_2__poblacion_ine_historico__esp,
 ) -> dg.Output:
     df = _construir_tasa_anual_ccaa(
         context=context,
-        df_fem=tsv_a_pandas_df(dataset_feminicidios_historico),
-        df_pob=tsv_a_pandas_df(poblacion_ine_historico),
+        df_fem=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
+        df_pob=tsv_a_pandas_df(f_4_h_2__poblacion_ine_historico__esp),
         modo="mujeres",
         col_territorio=CCAA,
     )
@@ -1180,10 +834,6 @@ def evolucion_huerfanas_millon_mujeres_ccaa_esp(
 
 @dg.asset(
     tags={
-        "proyecto": "espanya", 
-        "codigo": "v_6_7_2", 
-        "idioma": "esp",
-
         "espanya": "",
         "catalunya": "",
     },
@@ -1191,42 +841,34 @@ def evolucion_huerfanas_millon_mujeres_ccaa_esp(
         "visualizaciones": "dxvxm-espanya-v_6_7_2-esp, dxvxm-catalunya-v_6_10_2-cat",
     }
 )
-def evolucion_huerfanas_millon_menores_ccaa_esp(
+def v_6_7_2_v_6_10_2__evolucion_huerfanas_millon_menores_ccaa__esp(   # __esp ?
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    poblacion_ine_historico,
+    f_1_h_1__feminicidios_historico__esp,
+    f_4_h_2__poblacion_ine_historico__esp,
 ) -> dg.Output:
     df = _construir_tasa_anual_ccaa(
         context=context,
-        df_fem=tsv_a_pandas_df(dataset_feminicidios_historico),
-        df_pob=tsv_a_pandas_df(poblacion_ine_historico),
+        df_fem=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
+        df_pob=tsv_a_pandas_df(f_4_h_2__poblacion_ine_historico__esp),
         modo="menores",
         col_territorio=CCAA,
     )
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_6_11_prov",
-        "idioma": "cat",
-
-        "catalunya": "",
-    },
-)
-def orfes_per_milio_menors_provincies_cat(
+@dg.asset(tags={"catalunya": ""})
+def v_6_11__orfes_per_milio_menors_provincies__cat(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    poblacion_ine_historico,
-    geometrias_prov,
+    f_1_h_1__feminicidios_historico__esp,
+    f_4_h_2__poblacion_ine_historico__esp,
+    f_11_d_1_2__geometrias_prov__esp,
 ) -> dg.Output:
     """
     Taxa acumulada de menors orfes per milió de menors per província a Catalunya.
     """
-    df_fem = tsv_a_pandas_df(dataset_feminicidios_historico)
-    df_pob = tsv_a_pandas_df(poblacion_ine_historico)
-    df_geom = tsv_a_pandas_df(geometrias_prov)
+    df_fem = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
+    df_pob = tsv_a_pandas_df(f_4_h_2__poblacion_ine_historico__esp)
+    df_geom = tsv_a_pandas_df(f_11_d_1_2__geometrias_prov__esp)
 
     df_fem_cat = df_fem[df_fem[COD_PROV].isin(CODS_PROV_CATALUNYA)]
     df_pob_cat = df_pob[df_pob[COD_PROV].isin(CODS_PROV_CATALUNYA)]
@@ -1257,96 +899,65 @@ def orfes_per_milio_menors_provincies_cat(
 
     return exportar_pandas_df(context, df)
 
+
 # Ambos indicadores --------------------------------------------------------------------------------------------
 
+
 @dg.multi_asset(
-    #group_name="tasa_huerf_x_feminicidio_ccaa",
     outs={
         "esp": dg.AssetOut(
-            key="tasa_huerf_x_feminicidio_ccaa_esp",
-            tags={
-                "proyecto": "espanya",
-                "codigo": "v_6_4_1",
-                "idioma": "esp",
-
-                "espanya": "",
-            },
+            key="v_6_4_1__tasa_huerf_x_feminicidio_ccaa__esp",
+            tags={"espanya": ""},
         ),
         "cat": dg.AssetOut(
-            key="tasa_huerf_x_feminicidio_ccaa_cat",
-            tags={
-                "proyecto": "catalunya",            
-                "codigo": "v_6_4_1",
-                "idioma": "cat",
-
-                "catalunya": "",
-            },
+            key="v_6_4_1__tasa_huerf_x_feminicidio_ccaa__cat",
+            tags={"catalunya": ""},
         ),
     },
 )
-def tasa_huerf_x_feminicidio_ccaa(
+def v_6_4_1__tasa_huerf_x_feminicidio_ccaa(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    geometrias_ccaa
+    f_1_h_1__feminicidios_historico__esp,
+    f_11_d_1_1__geometrias_ccaa__esp
 ) -> Generator[dg.Output, None, None]:
     """
     Feminicidios y huéfanos acumulados y tasa, por CCAA.
     """
-    # Cargar datos
-    df = tsv_a_pandas_df(dataset_feminicidios_historico)
-    geometrias_ccaa = tsv_a_pandas_df(geometrias_ccaa)
+    # # Cargar datos
+    df = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
+    geometrias_ccaa = tsv_a_pandas_df(f_11_d_1_1__geometrias_ccaa__esp)
 
-    assert ANYO in df.columns, f"{df.columns}" # TODO
-
-    # Nombres de columnas
     intervalo = f"{ANYO_INICIO_HUERFANOS}-{df[ANYO].max()}"
 
-    indicador_feminicidios_esp = f"Mujeres asesinadas {intervalo}"
-    indicador_huerfanos_esp = f"Huérfanas por violencia machista {intervalo}"
-
-    indicador_feminicidios_cat = f"Dones assesinades {intervalo}"
-    indicador_huerfanos_cat = f"Orfes per violència masclista {intervalo}"
-
-    # Seleccionar y renombrar columnas
-    df = df[[
-        CCAA, COD_CCAA, ANYO, 
-        FEMINICIDIOS, HUERFANOS
-    ]].rename(columns={
-        FEMINICIDIOS: indicador_feminicidios_esp,
-        HUERFANOS: indicador_huerfanos_esp
-    })
-
-    # Filtrar filas y seleccionar columnas
-    df = df[df[ANYO] >= ANYO_INICIO_HUERFANOS] \
-        .drop(columns=ANYO)
-
-    # Agrupar por CCAA
-    df = df.groupby([CCAA, COD_CCAA]).sum().reset_index()
-
-    # Calcular tasa
-    df["Huérfanas X Mujeres asesinadas"] = (
-        df[indicador_huerfanos_esp] 
-        / df[indicador_feminicidios_esp].replace(0, float("nan"))
+    df = tasa_categorica(
+        df=df,
+        columna_principal=CCAA,
+        columnas_valor=[FEMINICIDIOS, HUERFANOS],
+        anyo_inicio=ANYO_INICIO_HUERFANOS,
+        df_geometrias=geometrias_ccaa,
+        funcion_serie=lambda df: df[HUERFANOS] / df[FEMINICIDIOS].replace(0, float("nan")),
     )
 
-    # Añadir geometría
-    df = df.merge(geometrias_ccaa[[COD_CCAA, "geometry"]])
+    df = df[[GEOMETRY, CCAA, FEMINICIDIOS, HUERFANOS, CALCULO]]
 
-    # Seleccionar y reordenar columnas
-    df_esp = df[[
-        "geometry",
-        CCAA,
-        indicador_feminicidios_esp,
-        indicador_huerfanos_esp,
-        "Huérfanas X Mujeres asesinadas"
-    ]]
+    # Renombrar / traducir
 
-    df_cat = df_esp.rename(columns={
-        CCAA: CCAA_CAT,
-        indicador_feminicidios_esp: indicador_feminicidios_cat,
-        indicador_huerfanos_esp: indicador_huerfanos_cat,
-        "Huérfanas X Mujeres asesinadas": "Orfes X dones assesinades"
-    })
+    df_esp = df.rename(
+        columns={
+            FEMINICIDIOS: f"Mujeres asesinadas {intervalo}",
+            HUERFANOS: f"Huérfanas por violencia machista {intervalo}",
+            CALCULO: "Huérfanas X Mujeres asesinadas",
+        }
+    )
+
+    df_cat = df.rename(
+        columns={
+            CCAA: CCAA_CAT,
+            FEMINICIDIOS: f"Dones assesinades {intervalo}",
+            HUERFANOS: f"Orfes per violència masclista {intervalo}",
+            CALCULO: "Orfes X dones assesinades",
+        }
+    )
 
     yield from exportar_varios_pandas_df(context, {
         "esp": df_esp,
@@ -1356,139 +967,76 @@ def tasa_huerf_x_feminicidio_ccaa(
 
 @dg.asset(
     tags={
-        "proyecto": "generico",
-        "codigo": "v_6_4_2",
-        "idioma": "esp",
-
         "espanya": "",
         "catalunya": "",
     },
 )
-def tasa_huerf_x_feminicidio_ccaa_anyo(
+def v_6_4_2__tasa_huerf_x_feminicidio_ccaa_anyo__esp(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
+    f_1_h_1__feminicidios_historico__esp,
 ) -> dg.Output:
     """
     Feminicidios, huérfanos y tasa, por año y CCAA.
     """
-    # Cargar datos
-    df = tsv_a_pandas_df(dataset_feminicidios_historico)
-
-    anyo_max = df[ANYO].max()
-
-    # Seleccionar y renombrar columnas
-    df = df[[
-        CCAA,
-        ANYO,
-        FEMINICIDIOS,
-        HUERFANOS
-    ]].rename(columns={
-        FEMINICIDIOS: "mujeres_asesinadas",
-        HUERFANOS: "huerfanos"
-    })
-
-    # Filtrar años
-    df = df[df[ANYO] >= ANYO_INICIO_HUERFANOS]
-
-    # Agrupar por CCAA y año
-    df = df.groupby([CCAA, ANYO], as_index=False)[["mujeres_asesinadas", "huerfanos"]].sum()
-
-    # Calcular tasa evitando divisiones por cero
-    df["tasa"] = (
-        df["huerfanos"] 
-        / df["mujeres_asesinadas"].replace(0, float("nan"))
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
+        grupos=grupos_ccaa(incluir_ceuta_y_melilla=True),
+        columnas_valor=(FEMINICIDIOS, HUERFANOS),
+        funcion_serie_anual=lambda df: df[HUERFANOS] / df[FEMINICIDIOS].replace(0, float("nan")),
+        anyo_inicio=ANYO_INICIO_HUERFANOS
     )
 
-    # Si hay 0 huérfanos, asumimos que hay 0 feminicidios, y ponemos una tasa de 0
-    df.loc[df["huerfanos"] == 0, "tasa"] = 0
+    # Cuando cualquier indicador es 0, usamos tasa de 0
+    df.fillna(0, inplace=True)
 
-    # Pivotar: una fila por CCAA y una columna por año
-    df = df.pivot(
-        index=CCAA,
-        columns=ANYO,
-        values="tasa"
-    ).reset_index()
+    # Trasponer
+    df = (
+        df.set_index(df.columns[0])     # 1. La 1.ª columna pasa a índice
+        .T                              # 2. Se traspone
+        .reset_index(names="campo")     # 3. Los antiguos nombres vuelven como 1.ª columna
+    )
 
-    # Garantizar todas las columnas de años (2013-...)
-    anyos = list(range(ANYO_INICIO_HUERFANOS, anyo_max))
-
-    df = df.reindex(columns=[CCAA] + anyos)
-    
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_6_5",
-        "idioma": "cat",
-
-        "catalunya": "",
-    },
-)
-def tasa_huerf_x_feminicidio_prov_cat(
+@dg.asset(tags={"catalunya": ""})
+def v_6_5__tasa_huerf_x_feminicidio_prov__cat(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
-    geometrias_prov,
+    f_1_h_1__feminicidios_historico__esp,
+    f_11_d_1_2__geometrias_prov__esp,
 ) -> dg.Output:
     """
     Feminicidios, huérfanos y tasa en Cat., por provincia.
     """
-    # Determine max year directly from the CSV file via DuckDB
-    anyo_max = duckdb.sql(
-        f"""
-        SELECT MAX(TRY_CAST("{ANYO}" AS INTEGER))
-        FROM read_csv_auto($csv_path)
-        """,
-        params={"csv_path": str(dataset_feminicidios_historico)},
-    ).fetchone()[0]
+    # Cargar datos
+    df = tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp)
+    geometrias_prov = tsv_a_pandas_df(f_11_d_1_2__geometrias_prov__esp)
 
-    intervalo = f"{ANYO_INICIO_HUERFANOS}-{anyo_max}"
-    col_feminicidios = f"Dones assesinades {intervalo}"
-    col_huerfanos = f"Orfes per violència masclista {intervalo}"
-    col_tasa = "Orfes X dones assesinades"
+    intervalo = f"{ANYO_INICIO_HUERFANOS}-{df[ANYO].max()}"
 
-    # Query CSV and provincial geometries directly in DuckDB, then materialize as DataFrame
-    df_out = duckdb.sql(
-        f"""
-        WITH agg AS (
-            SELECT
-                CAST("{PROV}" AS VARCHAR) AS provincia,
-                SUM(COALESCE(TRY_CAST("{FEMINICIDIOS}" AS DOUBLE), 0)) AS dones_assesinades,
-                SUM(COALESCE(TRY_CAST("{HUERFANOS}" AS DOUBLE), 0)) AS orfes
-            FROM read_csv_auto($csv_path)
-            WHERE TRY_CAST("{ANYO}" AS INTEGER) >= {int(ANYO_INICIO_HUERFANOS)}
-              AND CAST("{PROV}" AS VARCHAR) IN ('Barcelona', 'Girona', 'Lleida', 'Tarragona')
-            GROUP BY 1
-        ),
-        geom AS (
-            SELECT *
-            FROM read_csv_auto($geom_path)
-        )
-        SELECT
-            g.geometry,
-            p.provincia,
-            CASE
-                WHEN COALESCE(a.dones_assesinades, 0) = 0 THEN NULL
-                ELSE COALESCE(a.orfes, 0) / a.dones_assesinades
-            END AS "{col_tasa}",
-            CAST(COALESCE(a.dones_assesinades, 0) AS BIGINT) AS "{col_feminicidios}",
-            CAST(COALESCE(a.orfes, 0) AS BIGINT) AS "{col_huerfanos}"
-        FROM UNNEST($provincies_cat) AS p(provincia)
-        LEFT JOIN geom AS g
-            ON CAST(g.provincia AS VARCHAR) = p.provincia
-        LEFT JOIN agg AS a
-            ON a.provincia = p.provincia
-        ORDER BY p.provincia
-        """,
-        params={
-            "csv_path": str(dataset_feminicidios_historico),
-            "geom_path": str(geometrias_prov),
-            "provincies_cat": PROVINCIES_CAT,
-        },
-    ).df()
+    # Filtrar por provincias
+    df = df[df[PROV].isin(PROVINCIES_CAT)]
 
-    return exportar_pandas_df(context, df_out)
+    df = tasa_categorica(
+        df=df,
+        columna_principal=PROV,
+        columnas_valor=[FEMINICIDIOS, HUERFANOS],
+        anyo_inicio=ANYO_INICIO_HUERFANOS,
+        df_geometrias=geometrias_prov,
+        funcion_serie=lambda g: g[HUERFANOS] / g[FEMINICIDIOS].replace(0, float("nan")),
+    )
+
+    # Renombrar / traducir
+    df = df[[GEOMETRY, PROV, CALCULO, FEMINICIDIOS, HUERFANOS]].rename(
+        columns={
+            PROV: PROV_CAT,
+            CALCULO: "Orfes X dones assesinades",
+            FEMINICIDIOS: f"Dones assesinades {intervalo}",
+            HUERFANOS: f"Orfes per violència masclista {intervalo}",
+        }
+    )
+
+    return exportar_pandas_df(context, df)
     
 
 # Lleida -------------------------------------------------------------------------------------------------------
@@ -1496,46 +1044,27 @@ def tasa_huerf_x_feminicidio_prov_cat(
 ANYO_INICIO_LLEIDA = 2003
 
 @dg.multi_asset(
-    #group_name="feminicidios_lleida",
     outs={
         "esp": dg.AssetOut(
-            key="feminicidios_lleida_esp",
-            tags={
-                "proyecto": "lleida",
-                "codigo": "v_1_2",
-                "idioma": "esp",
-
-                "lleida": "",
-            },
+            key="v_1_2__feminicidios_lleida__esp",
+            tags={"lleida": ""},
         ),
         "cat": dg.AssetOut(
-            key="feminicidios_lleida_cat",
-            tags={
-                "proyecto": "lleida",            
-                "codigo": "v_1_2",
-                "idioma": "cat",
-
-                "lleida": "",
-            },
+            key="v_1_2__feminicidios_lleida__cat",
+            tags={"lleida": ""},
         ),
     },
 )
-def feminicidios_lleida(
+def v_1_2__feminicidios_lleida(
     context: dg.AssetExecutionContext,
-    dataset_feminicidios_historico,
+    f_1_h_1__feminicidios_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Feminicidios en Lleida vs Cat vs Esp por año.
     """
-    grupos = [
-        GRUPO_LLEIDA_PROV,
-        GRUPO_CATALUNYA,
-        GRUPO_ESPANYA,
-    ]
-
-    df = construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(dataset_feminicidios_historico),
-        grupos=grupos,
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_1__feminicidios_historico__esp),
+        grupos=GRUPOS_PROYECTO_LLEIDA,
         columnas_valor=FEMINICIDIOS,
         anyo_inicio=ANYO_INICIO_LLEIDA
     )

@@ -1,0 +1,73 @@
+# Parámetros generales de esta actualización
+#   inicio: fecha de inicio de la actualización
+#   fin: fecha de fin de la actualización
+# --------------------------------------------------------------------------------------------------------------
+
+[defaults]
+carpeta_input = "tests"
+# No es necesario que la carpeta input se llame como el anyo
+
+inicio = "2000-01-01"
+fin = "2026-06-30"
+
+# --------------------------------------------------------------------------------------------------------------
+# Overrides por dataset
+#   Descomenta solo las fechas que quieras ajustar paricularmente para cada dataset
+# --------------------------------------------------------------------------------------------------------------
+
+# f_1-portal_delegacion_vg
+
+[datasets."a1-feminicidios"]
+# inicio = "2020-01-01"
+# fin = "2022-06-30"
+
+[datasets."a2-feminicidios_victimas_menores"]
+# inicio = "2024-01-01"
+# fin = "2018-12-31"
+
+[datasets."a3-denuncias"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"
+
+[datasets."a4-ordenes_proteccion"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"
+
+[datasets."a5-atenpro"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"
+
+
+# f_3-cgpj
+
+[datasets."a1-terminacion_procedimientos"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"
+
+[datasets."a2-asuntos_penales"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"
+
+[datasets."a3-ordenes_proteccion_relacion"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"
+
+[datasets."a4-medidas_judiciales"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"
+
+# f_4-ine
+
+[datasets."a2-poblacion_ine"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"
+
+# f_5-doc
+
+[datasets."a1-atencions_siad"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"
+
+[datasets."a2-atencions_tel"]
+# inicio = "2024-01-01"
+# fin = "2026-06-30"

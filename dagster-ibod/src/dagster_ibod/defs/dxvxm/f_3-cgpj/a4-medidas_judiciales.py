@@ -4,10 +4,8 @@
 # Dependencias _________________________________________________________________________________________________
 
 import dagster as dg
-import duckdb
-import pandas as pd
 
-from typing import Generator, Sequence
+from typing import Generator
 
 from dagster_ibod.asset_imports import *
 from .utils_cgpj import (
@@ -17,6 +15,8 @@ from .utils_cgpj import (
 
 
 # Descarga automática o manual _________________________________________________________________________________
+
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
 
 MODO_MANUAL = False # TODO: testear modo manual
 
@@ -31,32 +31,28 @@ URL = (
     "OUJVM005.px/"
 )
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_d_4_1",
-        "idioma": "esp",
-    },
-)
-def scraping_medidas_judiciales(
+@dg.asset
+def f_3_d_4_1__scraping_medidas_judiciales__esp(
     context: dg.AssetExecutionContext,
-    territorios_bbdd_cgpj_cruzado
+    f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp
 ) -> dg.Output:
     """
     Descarga por scraping del dataset de menores víctimas.
     Si falla, hay un problema imprevisto con el scraping.
     """
     # Cargar datos
-    df_territorios = tsv_a_pandas_df(territorios_bbdd_cgpj_cruzado)
+    df_territorios = tsv_a_pandas_df(f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp)
 
     if not MODO_MANUAL:
         # Descarga de todos los datos del año objetivo por partido judicial 
 
+        anyo_inicio_act, anyo_fin_act = obtener_intervalo_anual(*FECHAS_ACTUALIZACION)
+
         selections = {
             "ctl01": list(range(
                 max(
-                    (ANYO_INICIO_ACTUALIZACION, ANYO_INICIO_BBDD_CGPJ_JVM)
-                ), ANYO_FIN_ACTUALIZACION + 1)
+                    (anyo_inicio_act, ANYO_INICIO_BBDD_CGPJ_JVM)
+                ), anyo_fin_act + 1)
             ),                                                          # ANNOS
             "ctl02": list(df_territorios[ID_PJUD_JVM].unique()),        # PJUDJVM
             "ctl03": [
@@ -92,26 +88,21 @@ COLUMNAS_SALIDA = [
     COD_CCAA, COD_PROV, COD_PJUD
 ]
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_d_4_2",
-        "idioma": "esp",
-    },
-)
-def medidas_judiciales_cruzado(
+@dg.asset
+def f_3_d_4_2__medidas_judiciales_cruzado__esp(
     context: dg.AssetExecutionContext,
-    scraping_medidas_judiciales,
-    territorios_bbdd_cgpj_cruzado
+    f_3_d_4_1__scraping_medidas_judiciales__esp,
+    f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp
 ) -> dg.Output:
     """
     Estandarización de códigos y nombres de territorios.
     """
     # Procesamiento estándar CGPJ
     df = procesar_dataset_cgpj(
-        scraping_medidas_judiciales, 
-        territorios_bbdd_cgpj_cruzado,
-        SPECS_COLUMNAS_NECESARIAS
+        f_3_d_4_1__scraping_medidas_judiciales__esp, 
+        f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp,
+        SPECS_COLUMNAS_NECESARIAS,
+        FECHAS_ACTUALIZACION
     )
 
     # Renombrar columnas
@@ -142,22 +133,16 @@ def medidas_judiciales_cruzado(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_h_4",
-        "idioma": "esp",
-    },
-)
-def medidas_judiciales_historico(
+@dg.asset(tags={"historico": ""})
+def f_3_h_4__medidas_judiciales_historico__esp(
     context: dg.AssetExecutionContext,
-    medidas_judiciales_cruzado,
+    f_3_d_4_2__medidas_judiciales_cruzado__esp,
 ) -> dg.Output:
     """
     Actualizar dataset histórico de medidas judiciales.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, medidas_judiciales_cruzado)
+    df = actualizar_historico(context, f_3_d_4_2__medidas_judiciales_cruzado__esp, FECHAS_ACTUALIZACION)
 
     # Ordenar
     df = df.sort_values(COLUMNAS_SALIDA)
@@ -210,72 +195,39 @@ CATEGORIAS_MEDIDAS: list[str] = list(MAPA_MEDIDAS.keys())
 ANYO_INICIO_MEDIDAS = 2018
 
 @dg.multi_asset(
-    #group_name="medidas_cautelares_reus",
     outs={
         "esp": dg.AssetOut(
-            key="medidas_cautelares_reus_esp",
-            tags={
-                "proyecto": "reus",
-                "codigo": "v_4",
-                "idioma": "esp",
-            },
+            key="v_4__medidas_cautelares_reus__esp",
+            tags={"reus": ""},
         ),
         "cat": dg.AssetOut(
-            key="medidas_cautelares_reus_cat",
-            tags={
-                "proyecto": "reus",            
-                "codigo": "v_4",
-                "idioma": "cat",
-            },
+            key="v_4__medidas_cautelares_reus__cat",
+            tags={"reus": ""},
         ),
     },
 )
-def medidas_cautelares_reus(
+def v_4__medidas_cautelares_reus(
     context: dg.AssetExecutionContext,
-    medidas_judiciales_historico,
+    f_3_d_4_2__medidas_judiciales_cruzado__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Número de medidas cautelares concedidas en Reus anualmente.
     """
-    # Cargar datos
-    df = tsv_a_pandas_df(medidas_judiciales_historico)
+    df = pivotaje_anual_territorial(
+        df=tsv_a_pandas_df(f_3_d_4_2__medidas_judiciales_cruzado__esp),
+        grupos=GRUPO_REUS_PJUD,
+        columna_categoria=MEDIDA_PROTECCION,
+        columna_valor=TOTAL,
+        categorias=CATEGORIAS_MEDIDAS,
+        anyo_inicio=ANYO_INICIO_MEDIDAS
+    ).drop(columns=TERRITORIO)
 
-    # Seleccionar columnas
-    df = df[[PJUD, ANYO, MEDIDA_PROTECCION, TOTAL, COD_PJUD]]
-
-    # Filtrar por PJUD
-    df = df[df[COD_PJUD] == COD_REUS_PJUD]
-
-    # Filtrar por año
-    df = df[df[ANYO] >= ANYO_INICIO_MEDIDAS]
-
-    # Unpivot sobre las categorías base (keys de MAPA_MEDIDAS)
-
-    df_unpivot = df.melt(
-        id_vars=[ANYO, TOTAL],
-        value_vars=[MEDIDA_PROTECCION],
-        value_name="medida",
-    )
-    df_unpivot = df_unpivot[df_unpivot["medida"].isin(CATEGORIAS_MEDIDAS)]
-
-    df = (
-        df_unpivot.pivot(index=ANYO, columns="medida", values=TOTAL)
-        .reindex(columns=CATEGORIAS_MEDIDAS, fill_value=0)
-        .fillna(0)
-        .astype(int)
-        .reset_index()
-        .sort_values(ANYO, ignore_index=True)
-    )
-
-    yield from exportar_varios_pandas_df(
-        context,
-        {
-            "esp": df.rename(columns={k: v["esp"] for k, v in MAPA_MEDIDAS.items()}),
-            "cat": df.rename(
-                columns={
-                    **{k: v["cat"] for k, v in MAPA_MEDIDAS.items()},
-                    **TRADUCTOR_ESP_CAT,
-                }
-            )
-        },
-    )
+    yield from exportar_varios_pandas_df(context, {
+        "esp": df.rename(columns={k: v["esp"] for k, v in MAPA_MEDIDAS.items()}),
+        "cat": df.rename(
+            columns={
+                **{k: v["cat"] for k, v in MAPA_MEDIDAS.items()},
+                **TRADUCTOR_ESP_CAT,
+            }
+        )
+    })

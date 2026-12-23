@@ -4,10 +4,9 @@
 # Dependencias _________________________________________________________________________________________________
 
 import dagster as dg
-import duckdb
 import pandas as pd
 
-from typing import Generator, Sequence
+from typing import Generator
 
 from dagster_ibod.asset_imports import *
 from .utils_cgpj import (
@@ -17,6 +16,8 @@ from .utils_cgpj import (
 
 
 # Descarga automática o manual _________________________________________________________________________________
+
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
 
 MODO_MANUAL = False # TODO: testear modo manual
 
@@ -31,32 +32,28 @@ URL = (
     "OUJVM003.px/"
 )
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_d_3_1",
-        "idioma": "esp",
-    },
-)
-def scraping_ord_prot_rel_victima_denunciado(
+@dg.asset
+def f_3_d_3_1__scraping_ord_prot_rel_victima_denunciado__esp(
     context: dg.AssetExecutionContext,
-    territorios_bbdd_cgpj_cruzado
+    f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp
 ) -> dg.Output:
     """
     Descarga por scraping del dataset de menores víctimas.
     Si falla, hay un problema imprevisto con el scraping.
     """
     # Cargar datos
-    df_territorios = tsv_a_pandas_df(territorios_bbdd_cgpj_cruzado)
+    df_territorios = tsv_a_pandas_df(f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp)
 
     if not MODO_MANUAL:
         # Descarga de todos los datos del año objetivo por partido judicial 
 
+        anyo_inicio_act, anyo_fin_act = obtener_intervalo_anual(*FECHAS_ACTUALIZACION)
+
         selections = {
             "ctl01": list(range(
                 max(
-                    (ANYO_INICIO_ACTUALIZACION, ANYO_INICIO_BBDD_CGPJ_JVM)
-                ), ANYO_FIN_ACTUALIZACION + 1)
+                    (anyo_inicio_act, ANYO_INICIO_BBDD_CGPJ_JVM)
+                ), anyo_fin_act + 1)
             ),                                                          # ANNOS
             "ctl02": list(df_territorios[ID_PJUD_JVM].unique()),        # PJUDJVM
             "ctl03": ["1", "2", "3", "4", "5", "6", "7", "8", "9"],     # PROCEDIMIENTOS
@@ -87,26 +84,21 @@ COLUMNAS_SALIDA = [
     COD_CCAA, COD_PROV, COD_PJUD
 ]
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_d_3_2",
-        "idioma": "esp",
-    },
-)
-def ord_prot_rel_victima_denunciado_cruzado(
+@dg.asset
+def f_3_d_3_2__ord_prot_rel_victima_denunciado_cruzado__esp(
     context: dg.AssetExecutionContext,
-    scraping_ord_prot_rel_victima_denunciado,
-    territorios_bbdd_cgpj_cruzado
+    f_3_d_3_1__scraping_ord_prot_rel_victima_denunciado__esp,
+    f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp
 ) -> dg.Output:
     """
     Estandarización de códigos y nombres de territorios.
     """
     # Procesamiento estándar CGPJ
     df = procesar_dataset_cgpj(
-        scraping_ord_prot_rel_victima_denunciado, 
-        territorios_bbdd_cgpj_cruzado,
-        SPECS_COLUMNAS_NECESARIAS
+        f_3_d_3_1__scraping_ord_prot_rel_victima_denunciado__esp, 
+        f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp,
+        SPECS_COLUMNAS_NECESARIAS,
+        FECHAS_ACTUALIZACION
     )
 
     # Renombrar columnas
@@ -124,22 +116,18 @@ def ord_prot_rel_victima_denunciado_cruzado(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_h_3",
-        "idioma": "esp",
-    },
-)
-def ord_prot_rel_victima_denunciado_historico(
+@dg.asset(tags={"historico": ""})
+def f_3_h_3__ord_prot_rel_victima_denunciado_historico__esp(
     context: dg.AssetExecutionContext,
-    ord_prot_rel_victima_denunciado_cruzado,
+    f_3_d_3_2__ord_prot_rel_victima_denunciado_cruzado__esp,
 ) -> dg.Output:
     """
     Actualizar dataset histórico de órdenes de protección según relación víctima-denunciado.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, ord_prot_rel_victima_denunciado_cruzado)
+    df = actualizar_historico(
+        context, f_3_d_3_2__ord_prot_rel_victima_denunciado_cruzado__esp, FECHAS_ACTUALIZACION
+    )
 
     # Ordenar
     df = df.sort_values(COLUMNAS_SALIDA)
@@ -152,41 +140,32 @@ def ord_prot_rel_victima_denunciado_historico(
 ANYO_INICIO_MENORES = 2020
 
 @dg.multi_asset(
-    #group_name="menores_victimas_ccaa",
     outs={
         "esp": dg.AssetOut(
-            key="menores_victimas_vdg_ccaa_esp",
-            tags={
-                "proyecto": "espanya",
-                "codigo": "v_6_1",
-                "idioma": "esp",
-            },
+            key="v_6_1__menores_victimas_vdg_ccaa__esp",
+            tags={"espanya": ""},
         ),
         "cat": dg.AssetOut(
-            key="menores_victimas_vdg_ccaa_cat",
-            tags={
-                "proyecto": "catalunya",            
-                "codigo": "v_6_1",
-                "idioma": "cat",
-            },
+            key="v_6_1__menores_victimas_vdg_ccaa__cat",
+            tags={"catalunya": ""},
         ),
     },
 )
-def menores_victimas_vdg_ccaa(
+def v_6_1__menores_victimas_vdg_ccaa(
     context: dg.AssetExecutionContext,
-    ord_prot_rel_victima_denunciado_historico
+    f_3_h_3__ord_prot_rel_victima_denunciado_historico__esp
 ) -> Generator[dg.Output, None, None]:
     """
     Menores víctimas de VDG por CCAA y año.
     """
     # Cargar datos
-    df = tsv_a_pandas_df(ord_prot_rel_victima_denunciado_historico)
+    df = tsv_a_pandas_df(f_3_h_3__ord_prot_rel_victima_denunciado_historico__esp)
 
     # Filtrar categoría
     df = df[df[RELACION_VIC_DEN].str.contains("menor", case=False, na=False)]
 
-    df = construir_tabla_por_territorios(
-        df_historico=df,
+    df = series_anuales_territoriales(
+        df=df,
         grupos=grupos_ccaa(incluir_ceuta_y_melilla=False),
         columnas_valor=ORDENES,
         anyo_inicio=ANYO_INICIO_MENORES
@@ -221,9 +200,7 @@ MAPA_RELACION_VIC_DEN_MENORES: dict[str, dict[Idioma, str]] = {
     },
 }
 
-CCAA_PENINSULA_ISLAS = [
-    cod for cod in CATALOGO_CCAA if int(cod) not in (18, 19)
-]
+CCAA_PENINSULA_ISLAS = [cod for cod in CATALOGO_CCAA if int(cod) not in (18, 19)]
 
 
 def _construir_tablas_menores_relacion(
@@ -294,41 +271,30 @@ def _construir_tablas_menores_relacion(
 @dg.multi_asset(
     outs={
         "esp": dg.AssetOut(
-            key="menores_victimas_relacion_denunciado_esp",
-            tags={
-                "proyecto": "espanya",
-                "codigo": "v_6_2",
-                "idioma": "esp",
-            },
+            key="v_6_2__menores_victimas_relacion_denunciado__esp",
+            tags={"espanya": ""},
         ),
         "cat": dg.AssetOut(
-            key="menores_victimas_relacion_denunciado_cat",
-            tags={
-                "proyecto": "catalunya",
-                "codigo": "v_6_2",
-                "idioma": "cat",
-            },
+            key="v_6_2__menores_victimas_relacion_denunciado__cat",
+            tags={"catalunya": ""},
         ),
     },
 )
-def menores_victimas_relacion_denunciado(
+def v_6_2__menores_victimas_relacion_denunciado(
     context: dg.AssetExecutionContext,
-    ord_prot_rel_victima_denunciado_historico,
+    f_3_h_3__ord_prot_rel_victima_denunciado_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Órdenes de protección de menores víctimas según relación con el denunciado por CCAA.
     Completamente hecha con IA.
     """
-    df = tsv_a_pandas_df(ord_prot_rel_victima_denunciado_historico)
+    df = tsv_a_pandas_df(f_3_h_3__ord_prot_rel_victima_denunciado_historico__esp)
     df_esp, df_cat = _construir_tablas_menores_relacion(
         df_historico=df,
         anyo_inicio=ANYO_INICIO_MENORES,
     )
 
-    yield from exportar_varios_pandas_df(
-        context,
-        {
-            "esp": df_esp,
-            "cat": df_cat,
-        },
-    )
+    yield from exportar_varios_pandas_df(context, {
+        "esp": df_esp,
+        "cat": df_cat,
+    })

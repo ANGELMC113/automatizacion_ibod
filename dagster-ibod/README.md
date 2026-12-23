@@ -4,7 +4,7 @@ Proyecto de automatización de datasets para la Iniciativa Barcelona Open Data u
 
 ## Documentación
 
-Este README contendría la documentación o un enlace a ella. Sería visible desde Jupyter Lab y también desde GitHub (en GitHub con un formato más visual).
+Este README contendría la documentación o un enlace a ella. Sería visible desde Jupyter Lab y también desde [GitHub](https://github.com/ANGELMC113/automatizacion_ibod).
 
 En esta documentación se explicaría:
 
@@ -14,9 +14,128 @@ En esta documentación se explicaría:
 
 Para una explicación sobre la toma de decisiones, se recomendará leer la memoria final del TFG, que también quedará en el GitHub.
 
+### Conceptos básicos
+
+Para actualizar los datasets se utilizan dos programas instalados en el servidor de IBOD (hosting en Hetzner): Jupyter Lab y Dagster.
+
+#### Jupyter Lab
+
+Jupyter Lab es un programa que proporciona un gestor de archivos, un editor de código y otras herramientas básicas útiles para interactuar con los datasets y el código.
+
+Permite, entre otras funciones:
+
+- Subir y descargar datasets a o del servidor.
+
+- Ver y editar archivos en varios formatos, incluyendo datasets en .csv o .tsv, scripts de Python (.py) y notebooks (.ipynb).
+
+- Editar y ejecutar código Python (.py o .ipynb).
+
+Un notebook (.ipynb) es un tipo de archivo de código que se separa en celdas. Estas celdas se pueden ejecutar de forma independiente y en el orden que queramos. Son muy útiles para desarrollar código de forma iterativa, paso a paso, viendo exactamente qué sucede en todo momento. Más tarde se destacarán usos en específico.
+
+#### Dagster
+
+Dagster es un orquestador. Sirve para dirigir las actualizaciones de datasets, ver las dependencias y ver los registros.
+
+Permite, entre otras funciones:
+
+- Ver los metadatos de todos los datasets definidos.
+
+- Ver las dependencias entre los datasets.
+
+- Buscar rápidamente datasets según sus cracterísticas clave.
+
+- Ejecutar la actualización de unos datasets en concreto o proyectos seleccionados.
+
+- Ver si las actualizaciones se han ejecutado correctamente, o los errores encontrados en su defecto.
+
+A nivel interno, Dagster utiliza **assets**. Un asset es un elemento que se puede **materializar** y que utiliza como dependencias otros assets, que se deben materializar antes. En conjunto forman un grafo dirigido acíclico. Materializar significa ejecutar el código del asset, que en el caso de IBOD consiste en procesar unos datos de entrada y crear un dataset de salida.
+
+Los assets de Dagster llevan información relacionada ... ...
+
+### Interfaz de Dagster
+
+La interfaz de Dagster tiene varias pestañas, accesibles desde un menú lateral.
+
+La pestaña más relevante es **Lineage**. En esta pestaña tenemos dos elementos:
+
+- Por un lado, una lista de todos los assets con un indicador del resultado de su última actualización. Esta lista se puede colpasar.
+
+- Por otro lado, un mapa de los assets conectados según sus dependencias, y con el color según el estado:
+
+    - Verde: la última materialización se ha completado correctamente.
+
+    - Rojo: la última materialización ha fallado.
+
+    - Gris: no hay registro de materializaciones.
+
+Tanto en la lista como en el grafo, podemos seleccionar uno o múltiples assets usando shift click.
+
+Luego, al clicar "Materialize selected", se materializan todos los assets seleccionados.
+
+Una barra de búsqueda permite filtrar los assets que aparecen tanto en la lista como el mapa. Esta barra de búsqueda es muy completa y es fundamental para actualizar varios proyectos o buscar un subconjunto determinado de assets.
+
+
+### Formato de los datasets
+
+Los archivos que se generen a través del Dagster tienen formato TSV (tab-separated values) y extensión de archivo `.tsv`, con codificación `utf-8-sig`, decimales separados mediante coma (`,`) y valores nulos representados por la no presencia de ningún valor (`""`). Este formato es altamente compatible, pudiéndose abrir com un editor de texto, una aplicación de spreadsheets como Google Sheets, Excel o LibreOffice Calc y siendo interpretado por Flourish.
+
+Nota: Flourish solo interpreta correctamente los TSV si tienen la extensión `.tsv`.
+
+
+### Archivos y versiones
+
+Siempre que se materializa un asset, si no hay errores, se genera un nuevo archivo. Este archivo es una nueva versión, que sustituye a la anterior. 
+
+Si se encuentran errores, pueden pasar dos cosas:
+
+- A. Que el error paralice el asset y sus descendendientes, o
+
+- B. que se use la última versión automáticamente, se guarde un warning, y se continue la ejecución de descendientes. Esto solo se hace en datasets que no tienen columna temporal, por lo que su actualización puede no ser necesaria (por ejemplo divisiones territoriales).
+
+Para Dagster, estas versiones son opacas: Dagster no tiene acceso a las versiones anteriores, sino solamente a la última versión. En otras palabras: *Si se genera una nueva versión, Dagster olvida la anterior.*
+
+En la implementación de IBOD, al materializarse cualquier asset, devuelve una ruta a un archivo. Usualmente la ruta se corresponde con el nuevo archivo generado, pero puede ser que ese archivo ya existiera (como sucede en el anterior caso B, en el que se recupera la última versión si hay un error generando una nueva).
+
+¿Qué implica esta forma de gestionar las versiones?
+
+Si todo va bien, las versiones anteriores se pueden eliminar, pero como la mayoría de datasets son pequeños, se recomienda no eliminarlos en general.
+
+Sin embargo, hay que tener en cuenta diferentes casos en los que la actualización puede salir mal.
+
+**1. Error en la ejecución**
+
+Cuando un asset no se pueda materializar (y tenga temporalidad, caso A), en la interfaz se marcará en rojo, y si hubieran descendientes en cola para actualizarse, también se marcarían en rojo y no se actualizarían.
+
+En este caso, para los datasets acabados en error, no se generaría un archivo nuevo, pero tampoco se elimina el resultado anterior.
+
+Es decir, si ese dataset ya se ejecutó correctamente antes, Dagster no olvida la ruta al archivo. En otras palabras: si se vuelven a intentar ejecutar los descendientes, usarían la **útlima versión correcta**, pues Dagster solo la olvida si la sustituye por una nueva. Es relevante ver como este comportamiento no es igual cuando los descendientes se ejecutan *junto a* o *a la misma vez* que el ascendiente (el que da error), que cuando se ejectuan por separado. En un caso, se cancelan y acaban en error, en el otro caso usan una versión antigua.
+
+**2. Error en los datos sin error en la ejecución**
+
+Es posible que en algún momento un asset se actualice erróneamente, pero que no cause un fallo en la ejecución. Este tipo de error se reflejaría en el dataset en sí (por ejemplo si hay columnas incorrectas, filas duplicadas, formatos incorrectos...).
+
+En este caso, Dagster generaría el nuevo asset, por tanto olvidando el anterior, comprometiendo todas las actualizaciones posteriores.
+
+En el caso de los datasets históricos, como se construyen sobre su propia versión anterior, no se pueden simplemente regenerar de cero. Tampoco se puede simplemente borrar la última versión (la errónea) porque Dagster ha olvidado la ruta a la anterior.
+
+La solución en este caso es, tras borrar la versión errónea, crear una copia de la última versión correcta y renombrarla con el mismo nombre que tenía la versión errónea. Este nombre se puede ver en los metadatos de Dagster, en "ruta". Se recomienda copiar y no solo renombrar para no comprometer la trazabilidad, y no arriesgarnos a borrar la última copia correcta.
+
+
 ### ¿Cómo actualizo los datasets del proyecto?
 
-(Por ahora, asumimos que el usuario es quien comprueba cada X tiempo si las fuentes están actualizadas y, cuando lo están todas, acciona manualmente la actualización, proporcionando los datasets fuente).
+En esta primera versión, las actualizaciones son asistidas, pero no automáticas en el pleno sentido de la palabra, ya que no se ejecutan automáticamente. El usuario debe comprobar periódicamente si las fuentes se han actualizado, decidir cuándo se realiza la actualización y ejecutarla en ese momento.
+
+Un usuario debe acceder tanto al Jupyter Lab como al Dagster en el hosting de IBOD (servidor Hetzner) y manualmente realizar algunos pasos.
+
+Los pasos manuales que el usuario debe realizar son:
+
+- Descargar algunos de los datasets.
+
+- Seleccionar los proyectos a actualizar (por ejemplo Lleida y Reus)
+
+- Materializar los datasets, comprobar el resultado y depurar posibles errores.
+
+
 
 -> Dirigirse a Jupyter Lab y subir los datasets en ...
 
@@ -29,6 +148,355 @@ Para una explicación sobre la toma de decisiones, se recomendará leer la memor
 ### ¿Qué hago en caso de error?
 
 -> Jupyter Lab
+
+
+### ¿Cómo expando el programa para crear nuevas visualizaciones y datasets?
+
+Para entender bien este apartado, se recomienda leer previamente la memoria final del TFG, disponible en [GitHub](https://github.com/ANGELMC113/automatizacion_ibod). Esto permitirá entender mejor la estructura del proyecto, decisiones tomadas y conceptos clave de Dagster.
+
+Como consejo general, la IA generativa puede ser un buen asistente para estos procesos. Es recomendable enviarle este mismo README, algunos ejemplos del código, y pedirle ayuda, ya sea para que nos valide código nuevo o directamente para que nos ayude a generarlo.
+
+#### ¿Cómo añado una visualización?
+
+Para añadir una visualización, el proceso general es crear un nuevo asset o multi_asset.
+
+Primero, debemos escoger en qué archivo .py ponerlo. Usualmente lo pondremos en el del dataset fuente más relevante. Si se usan diversos indicadores de diversas fuentes, será importante documentar cuál escogemos.
+
+Deberemos tener la automatización hecha para todos los datasets que intervengan en esta visualización. Más abajo se explica cómo añadir un dataset fuente.
+
+Para definir un nuevo asset se recomienda copiar uno similar. Si la visualización que queremos usa datos en diversos idiomas, necesitando por lo tanto dos subconjuntos diferentes de datos, deberemos usar un `multi_asset`. De lo contrario (solo 1 suboconjunto, sin traducción), bastará con un `asset`.
+
+En la función se declara como transformar los datos.
+
+- Para leer las dependencias, por norma general, se debe usar `tsv_a_pandas_df` y pasarle la dependencia, que es una ruta (Path).
+
+Si queremos una visualización recurrente o territorial, hay más instrucciones en la sección específica de visualizaciones recurrentes.
+
+El nuevo asset o multi_asset debe cumplir una serie de requisitos.
+
+**Si es un `asset`:**
+
+- Como es una visualización, deberemos darle las etiquetas de proyecto. Puede ser una o varias.
+
+    Ejemplo:
+
+    ```
+    @dg.asset(tags={
+        "catalunya": "",
+        "espanya": "",
+    })
+    ```
+
+    Es relevante recordar que el archivo generado llevará el texto "generico" en lugar del proyecto cuando se asignen cero o varios proyectos.
+
+- La cabecera de la función tendrá este aspecto:
+
+    ```
+    def codigo__nombre__idioma(context: dg.AssetExecutionContext, ...) ->  dg.Output:
+    """Descripción corta."""
+    ```
+
+    El nombre de la función tiene 3 componentes separados por una doble barra baja:
+        - Código: código corto de la visualización, usando la letra "v", barras bajas y números.
+        - Nombre: nombre alfanumérico corto del asset.
+        - Idioma: "esp" o "cat".
+
+    En lugar de los puntos suspensivos pondremos el resto de dependencias, que son otros assets.
+
+    Ejemplo real:
+
+    ```
+    def v_2_4__porcentaje_condenas__cat(
+        context: dg.AssetExecutionContext,
+        f_3_h_1__terminacion_procedimientos_historico__esp,
+    ) -> dg.Output:
+        """
+        Porcentaje anual de condenas desde 2008 en Cataluña y España.
+        """
+    ```
+
+- La función debe devolver el resultado de `exportar_pandas_df(context, df)`, siendo `df` el dataset de salida.
+
+**Si es un `multi_asset`:**
+
+- Se deben definir los `outs` de cada idioma, usualmente "esp" y "cat". Para cada `out`, devemos dar una `key`, que es el equivalente al nombre de la función en un `asset` (es decir, se conforma de codigo__nombre__idioma).
+
+    Ejemplo:
+    ```
+    @dg.multi_asset(
+        outs={
+            "esp": dg.AssetOut(
+                key="v_3_3__porcentaje_condenas_lleida_1__esp",
+                tags={"lleida": ""},
+            ),
+            "cat": dg.AssetOut(
+                key="v_3_3__porcentaje_condenas_lleida_1__cat",
+                tags={"lleida": ""},
+            ),
+        },
+    )
+    ```
+
+- La función tiene una cabecera similar, pero el nombre de la función no contiene el idioma, y devolvemos un objeto distinto.
+
+    Ejemplo real:
+    ```
+    def v_3_3__porcentaje_condenas_lleida_1(
+        context: dg.AssetExecutionContext,
+        f_3_h_1__terminacion_procedimientos_historico__esp,
+    ) -> Generator[dg.Output, None, None]:
+        """
+        Porcentaje anual de condenas desde 2008 en Lleida provincia, Cataluña y España.
+        """
+    ```
+
+- Usamos esto en vez de return:
+
+    ```
+    yield from exportar_varios_pandas_df(context, {
+        "esp": df_esp,
+        "cat": df_cat,
+    })
+    ```
+
+    Donde `df_esp` es la versión en castellano y `df_cat` en catalán. Usualmente, nos interesará hacer algo parecido a esto para traducir fácilmente las columnas:
+
+    ```
+    df_cat = df_esp.rename(columns=TRADUCTOR_ESP_CAT)
+    ```
+
+
+#### ¿Cómo añado un dataset fuente?
+
+Se recomienda usar un nuevo archivo .py siguiendo la nomenclatura estándar de datasets y fuentes (`a1- ... .py`), (`f_1- ...`). Separar datasets y fuentes es recomendable para tener una mayor escalabilidad.
+
+En este archivo, se deben definir los diferentes assets necesarios. Normalmente, conviene separar en diferentes assets los procesos de descarga, cruce con otros datasets y actualización del histórico, para que sea más fácil depurar en caso de error.
+
+Se recomienda ver varios ejemplos para ver los patrones usuales.
+
+Los assets son similares a los de las visualizaciones, pero usualmente:
+- No se utiliza multi_asset, pues la traducción se deja para el final (para las visualizaciones).
+- Los códigos suelen tener estas letras:
+    - "f" si el dataset pertenece exclusivamente a una fuente.
+    - "d" o "h" según si es el dataset histórico de esta fuente o no ("h" para histórico, "d" para el resto).
+
+Usualmente, al definir un nuevo dataset, se añaden las columnas estándar al archivo [columns.py](./src/dagster_ibod/columns.py), junto con sus definiciones dentro del diccionario COLUMNS_SPECS. También suele ser conveniente añadir algunas constantes en [config.py](./src/dagster_ibod/config.py), como por ejemplo un path a un directorio nuevo para poner los datos de entrada, y separarlos del resto de ámbitos de trabajo.
+
+Si es necesario, también se pueden añadir códigos o grupos territoriales nuevos al [/catalogo_territorial.py](./src/dagster_ibod/catalogo_territorial.py).
+
+Las constantes definidas en [columns.py](./src/dagster_ibod/columns.py) y [/catalogo_territorial.py](./src/dagster_ibod/catalogo_territorial.py) estarán disponibles en todos los archivos .py en los que se incluya `from dagster_ibod.asset_imports import *`.
+
+Para procesar nuevos datos, se recomeinda emplear la función `limpieza_inicial`, que transforma algunos valores en NaN y aplica el `schema matching`. Más información en la memoria final.
+
+
+#### ¿Cómo añado un nuevo ámbito de trabajo?
+
+El ámbito de trabajo permite distinguir fácilmente los datasets, estructurando tanto el código en Python como los archivos de entrada y salida.
+
+En la versión inicial, solo hay un ámbito de trabajo: "dxvxm". Todos los archivos .py están en el directorio de este ámbito: [dagster_ibod/src/dagster_ibod/defs/dxvxm/](./src/dagster_ibod/defs/dxvxm/).
+
+Para crear un nuevo ámbito, se debe crear un nuevo directorio dentro de [dagster_ibod/src/dagster_ibod/defs/](./src/dagster_ibod/defs/). Aquí se deben crear los archivos .py en los que se definirán los nuevos datasets y visualizaciones. Es muy recomendable seguir la estructura de subcarpetas usada para dxvxm, en la que cada fuente tiene su propia subcarpeta y cada dataset fuente su propio archivo .py. Esto facilita la escalabilidad.
+
+A parte de los .py, hace falta otro archivo: `defs.yaml`. Este archivo asigna la etiqueta "ambito" a todos los assets definidos en la carpeta donde se encuentra (y subcarpetas). Se recomienda copiar el [`defs.yaml` de dxvxm](./src/dagster_ibod/defs/dxvxm/defs.yaml) y cambiar "dxvxm" por el nuevo valor del ámbito (por ejemplo, "datos_x_mayores"). Este valor se asignará automáticamente a la etiqueta "ambito" y facilitará el encontrar los archivos. Si no se crea el nuevo `defs.yaml`, materializar los nuevos assets dará error.
+
+#### Subsets recurrentes o territoriales
+
+Una buena parte de las visualizaciones se puede clasificar según el formato de subset como recurrentes o territoriales, y el código necesario para crearlas se ha generalizado y centralizado en [vis_recurrentes.py](./src/dagster_ibod/vis_recurrentes.py) para que sean más fáciles de definir.
+
+Estas visualizaciones se apoyan en los grupos territoriales. Un grupo territorial (GrupoTerritorio) es básicamente una selección de territorios en un nivel determinado.
+
+- Hay 3 posibles niveles en esta versión inicial: "CCAA", "PROV" (provincia) y "PJUD" (partido judicial).
+
+A cada grupo se le asigna un nombre, un nivel y una secuencia de códigos. Ejemplos:
+
+- GRUPO_ESPANYA se llama "España" y recoge todos los territorios en el nivel de "CCAA", de acuerdo con el CATALOGO_CCAA (que es una lista de todas las autonomías y ciudades autónomas).
+
+- GRUPO_CATALUNYA se llama "Cataluña" y recoge la CCAA de Cataluña en el nivel "CCAA".
+
+- GRUPOS_CATALUNYA_PROVS es una lista de 4 grupos de territorios, cada uno de una provincia en el nivel "PROV".
+
+Es relevante distinguir entre un GrupoTerritorio y una lista de GrupoTerritorio. 
+
+Se recomienda definir estos grupos en el [catalogo_territorial.py](./src/dagster_ibod/catalogo_territorial.py) si se van a reutilizar en más de una visualización.
+
+##### Subset recurrente 1: Series Anuales Territoriales
+
+Este subset recurrente consiste en realizar un cálculo año a año sobre varios territorios. Consiste en el proceso siguiente:
+
+1. Escoger una secuencia de territorios (pueden ser diferentes niveles de la jerarquía).
+
+2. Escoger un cálculo que mapee, año a año, varios valores de columnas determinadas en uno solo,
+    aplicable por tanto a varias columnas dando una sola columna como resultado
+    (ejemplo: órdenes de protección por habitante, año a año)
+
+3. Para cada territorio y año, agrupar primero y hacer el cálculo después.
+
+4. El resultado es una tabla en la que:
+    - Cada columna se corresponde con un territorio
+    - Cada fila se corresponde con un año
+    - Cada valor es ese cálculo para ese año en ese territorio
+
+Ejemplo: v_1_1__evolucion_denuncias_lleida_cat_esp__cat
+
+En este caso hay 3 territorios, y el cálculo es simplemente sumar las denuncias.
+
+Any | Província de Lleida | Catalunya | Espanya
+--- | --- | --- | ---
+2009 | 1068 | 18218 | 135539
+2010 | 925 | 18866 | 134105
+2011 | 904 | 18475 | 134002
+2012 | 981 | 17777 | 128477
+2013 | 896 | 17149 | 124893
+... | ... | ... | ...
+
+Es relevante observar que muchas visualizaciones muy sencillas pertenecen a este subset, usando solo un territorio, y a veces el cálculo es simplemente sumar los valores en una columna.
+
+Traducir este subset, en general, es fácil: solo hay que traducir los nombres de las columnas.
+
+A nivel gráfico, usualmente consiste en un bar chart agrupado o grid de bar charts, en el que:
+- El eje X corresponde al tiempo.
+- El eje Y corresponde al valor.
+- El territorio se corresponde con cada barra en un grupo
+    o con uno de los charts que compone el grid.
+
+Para conseguir un subset de este tipo, se debe usar `series_anuales_territoriales`.
+
+Lista de visualizaciones con este formato en la versión inicial (enero de 2027):
+
+- Con un solo territorio:
+    - v_1_1__feminicidios_anuales_catalunya__cat
+- Con múltiples territorios:
+    - v_1_1__evolucion_feminicidios_tenerife__esp
+    - v_6_3_2__huerfanos_x_ccaa_x_anyo__esp
+    - v_6_3__huerfanos_line_chart__cat
+    - v_1_2__feminicidios_lleida (esp y cat)
+    - v_6_8__victimas_menores_linechart__esp y v_6_12__victimas_menores_linechart__cat
+    - v_1_2__evolucion_denuncias (esp y cat)
+    - v_1_1__evolucion_denuncias_lleida_cat_esp (esp y cat)
+    - v_1_3__evolucion_denuncias_islas_canarias__esp
+    - v_1_3__atenpro_esp_linechart__esp
+    - v_1_7__atenpro_canarias__esp
+    - v_7__atenpro_icd (esp y cat)
+    - v_2_4__porcentaje_condenas_ccaa__esp
+    - v_2_4__porcentaje_condenas__cat
+    - v_3_3__porcentaje_condenas_lleida_1 (cat y esp)
+    - v_3_2__porcentaje_condenas_lleida_2 (cat y esp)
+    - v_2_2__porcentaje_condenas_canarias__esp
+    - v_6_1__menores_victimas_vdg_ccaa (cat y esp)
+    - v_6_4_2__tasa_huerf_x_feminicidio_ccaa_anyo__esp
+    - v_6_5_2__v_6_6_2__tasa_huerfanos_denuncia_por_anyo_ccaa__esp
+- Usando un wrapper para preprocesar los datos (no se han contado wrappers si no alteran la tabla):
+    - v_2_3__ordenes_adoptadas_ccaa__esp
+    - v_2_3__ordres_concedides_cat_esp__cat
+    - v_2_1__ordenes_canarias__esp
+    - v_3_1__ordenes_concedidas_lleida_1 (cat y esp)
+    - v_3_2__ordenes_concedidas_lleida_2 (cat y esp)
+    - v_3__ordenes_concedidas_reus (cat y esp)
+    
+
+Nota: en algunas se han hecho pasos extra, como añadir posteriormente una columna con la media de los diversos territorios.
+
+##### Subset recurrente 2: Pivotaje Anual Territorial
+
+Este subset recurrente consiste en pivotar una columna categórica y coger el valor de una columna numérica para cada territorio y año a año. Consiste en el proceso siguiente:
+
+1. Escoger una secuencia de territorios (pueden ser diferentes niveles de la jerarquía).
+
+2. Escoger un cálculo que mapee, año a año, una pareja de columnas categórica + numérica,
+    que haga el pivot devolviendo tantas columnas como categorías.
+
+3. Para cada territorio y año, agrupar primero, hacer el pivot después.
+
+4. El resultado es una tabla en la que:
+    - Hay una columna para los años, una para los territorios y el resto son una por categoría.
+    - Cada fila se corresponde con un año y territorio.
+    - Cada valor es el valor numérico inicial para esa categoría, año y territorio.
+
+Una diferencia relevante respecto al subset recurrente 1 (Series Anuales Territoriales) es que los diferentes territorios ya no se ponen uno al lado del otro, sino uno debajo del otro, ya que se genera una tabla por territorio en lugar de una columna por territorio.
+
+Ejemplo: v_2_3_1__resolucions_ordres_catalunya_baix_besos__cat
+
+Año | Territorio | Adoptades | Denegades | Inadmeses
+--- | --- | --- | --- | ---
+2018 | Catalunya | 2680 | 2417 | 155
+2019 | Catalunya | 2893 | 2569 | 88
+2020 | Catalunya | 2357 | 2404 | 37
+2021 | Catalunya | 2465 | 2615 | 5
+2018 | Baix Besòs | 177 | 184 | 118
+2019 | Baix Besòs | 151 | 120 | 62
+2020 | Baix Besòs | 93 | 127 | 34
+2021 | Baix Besòs | 100 | 95 | 0
+2018 | Santa Coloma de Gramanet | 44 | 36 | 0
+2019 | Santa Coloma de Gramanet | 67 | 59 | 5
+2020 | Santa Coloma de Gramanet | 45 | 51 | 4
+2021 | Santa Coloma de Gramanet | 44 | 33 | 0
+
+Traducir este subset supone traducir tanto los nombres de las columnas como los valores en la columna "Territorio".
+
+Para conseguir un subset de este tipo, se debe usar `pivotaje_anual_territorial`.
+
+Lista de visualizaciones con este formato en la versión inicial (enero de 2027):
+- Con un solo territorio:
+    - v_4__medidas_cautelares_reus (esp y cat)
+- Con múltiples territorios:
+    - v_2_3_1__resolucions_ordres_catalunya_baix_besos (esp y cat)
+    - v_2_3_2__asuntos_penales_santa_coloma (esp y cat)
+    - v_2__asuntos_penales_reus (esp y cat)
+
+
+##### Subset recurrente 3: Tasa Categórica
+
+Este subset recurrente consiste en realizar un cálculo categoría a categoría, sobre unos valores sumados a lo largo del tiempo. Las categorías pueden ser territorios. Consiste en el proceso siguiente:
+
+1. Escoger una columna categórica. Usualmente, será una columna territorial (por ejemplo CCAA).
+
+2. Escoger un cálculo que mapee, categoría a categoría, varios valores de columnas determinadas en uno solo,
+    aplicable por tanto a varias columnas dando una sola columna como resultado
+    (ejemplo: denuncias por habitante, territorio a territorio)
+
+3. Para cada categoría, agrupar primero y hacer el cálculo después. Antes de agrupar se filtran los años al intervalo deseado.
+
+4. El resultado es una tabla en la que:
+    - Cada fila se corresponde con una categoría (o territorio)
+    - Hay varias columnas con indicadores (uno puede ser la geometría del territorio)
+    - Cada valor es ese indicador para esa categoría (o territorio)
+
+Ejemplo: v_6_4_1__tasa_huerf_x_feminicidio_ccaa
+
+En este caso se calculan los huérfanos por feminicidio, ambos sumados a lo largo del tiempo.
+
+| geometry | Comunitat autònoma | Dones assesinades 2013-2025 | Orfes per violència masclista 2013-2025 | Orfes X dones assesinades |
+| --- | --- | --- | --- | --- |
+| <geometría> | Andalucía | 145 | 107 | 0,74 |
+| <geometría> | Aragón | 18 | 13 | 0,72 |
+| <geometría> | Canarias | 39 | 28 | 0,72 |
+| <geometría> | Cantabria | 6 | 7 | 1,17 |
+| <geometría> | Castilla y León | 34 | 31 | 0,91 |
+| <geometría> | Castilla-La Mancha | 32 | 36 | 1,12 |
+| <geometría> | Cataluña | 110 | 96 | 0,87 |
+| ... | ... | ... | ... | ... |
+
+Traducir este subset supone traducir tanto los nombres de las columnas como los valores en la columna correspondiente al territorio (CCAA, PROV, PJUD...).
+
+Para conseguir un subset de este tipo, se debe usar `tasa_territorial`.
+
+Hay un truco relevante que conviene conocer: en ocasiones no nos interesa sumar todos los valores para calcular una tasa. Por ejemplo, si interviene la población, nos interesa coger la población del último año, y no la acumulada. Para ello, antes de llamar a `tasa_territorial`, se pueden sustituir los valores de la población de los años anteriores por ceros (o directamente, si hacemos un merge con la población, filtrar previamente para tener solamente datos para el último año).
+
+Lista de visualizaciones con este formato en la versión inicial (enero de 2027):
+
+- Uso directo de `tasa_territorial`:
+    - v_6_5_1__tasa_huerfanos_denuncia_vs_total__esp y v_6_6_1__tasa_huerfanos_denuncia_vs_total__cat
+    - v_6_4_1__tasa_huerf_x_feminicidio_ccaa
+    - v_6_5__tasa_huerf_x_feminicidio_prov__cat
+- Uso mediante el wrapper `construir_acumulado_tasa_territorial` de [utils_pdvg.py](./src/dagster_ibod/defs/dxvxm/f_1-portal_delegacion_vg/utils_pdvg.py):
+    - v_1_4_1__victimas_vg_por_millon_mujeres__esp
+    - v_1_5_1__victimes_vg_per_100k_dones__cat
+    - v_1_2__tasa_feminicidios_millon_mujeres_prov__esp
+    - v_6_6_1__huerfanas_por_millon_mujeres_ccaa__esp y v_6_8_1__huerfanas_por_millon_mujeres_ccaa__cat
+    - v_6_7_1__huerfanas_por_millon_menores_ccaa__esp y v_6_10_1__huerfanas_por_millon_menores_ccaa__cat
+    - v_6_11__orfes_per_milio_menors_provincies__cat
+    - v_1_4_2__denuncias_total_y_por_millon_mujeres_ccaa__esp
+    - v_1_4_3__usuarias_atenpro_millon_mujeres_prov__esp
 
 
 ## Getting started

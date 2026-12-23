@@ -126,6 +126,8 @@ def grupos_ccaa(incluir_ceuta_y_melilla: bool = True) -> list[GrupoTerritorio]:
 
 # Conjuntos de territorios recurrentes -------------------------------------------------------------------------
 
+# Genéricos (España y Cataluña)
+
 GRUPO_ESPANYA = GrupoTerritorio(
     nombre="España",
     nivel="CCAA",
@@ -138,13 +140,7 @@ GRUPO_CATALUNYA = GrupoTerritorio(
     codigos=COD_CATALUNYA
 )
 
-GRUPO_LLEIDA_PROV = GrupoTerritorio(
-    nombre="Provincia de Lleida",
-    nivel="PROV",
-    codigos=COD_LLEIDA_PROV
-)
-
-GRUPOS_CATALUNYA_PROVS = [
+GRUPOS_CATALUNYA_PROVS: list[GrupoTerritorio] = [
     GrupoTerritorio(
         nombre="Barcelona",
         nivel="PROV",
@@ -168,11 +164,33 @@ GRUPOS_CATALUNYA_PROVS = [
 ]
 """Provincias de Cataluña (sin prefijo "provincia de")."""
 
+
+# Santa Coloma de Gramenet
+
 GRUPO_SANTA_COLOMA_PJUD = GrupoTerritorio(
     nombre="Santa Coloma de Gramanet",
     nivel="PJUD",
     codigos=COD_SANTA_COLOMA_PJUD
 )
+
+
+# Lleida
+
+GRUPO_LLEIDA_PROV = GrupoTerritorio(
+    nombre="Provincia de Lleida",
+    nivel="PROV",
+    codigos=COD_LLEIDA_PROV
+)
+
+GRUPOS_PROYECTO_LLEIDA: list[GrupoTerritorio] = [
+    GRUPO_LLEIDA_PROV,
+    GRUPO_CATALUNYA,
+    GRUPO_ESPANYA,
+]
+"""Lleida (PROV), Cataluña y España."""
+
+
+# Tenerife
 
 GRUPO_CANARIAS = GrupoTerritorio(
     nombre="Canarias",
@@ -180,7 +198,7 @@ GRUPO_CANARIAS = GrupoTerritorio(
     codigos=COD_CANARIAS
 )
 
-GRUPOS_TENERIFE_ISLAS = [
+GRUPOS_TENERIFE_ISLAS: list[GrupoTerritorio] = [
     GrupoTerritorio(
         nombre="Isla de Tenerife",
         nivel="PJUD",
@@ -196,7 +214,7 @@ GRUPOS_TENERIFE_ISLAS = [
 ]
 """Isla de Tenerife, Isla de Gran Canaria, Canarias, España"""
 
-GRUPOS_TENERIFE_PROVINCIAS = [
+GRUPOS_TENERIFE_PROVINCIAS: list[GrupoTerritorio] = [
     GrupoTerritorio(
         nombre="Provincia de Las Palmas",
         nivel="PROV",
@@ -214,12 +232,16 @@ GRUPOS_TENERIFE_PROVINCIAS = [
 Útil cuando no se tienen los datos desagregados por PJUD."""
 
 
-GRUPOS_PROYECTO_REUS = [
-    GrupoTerritorio(
-        nombre="Reus (partido judicial)",
-        nivel="PJUD",
-        codigos=COD_REUS_PJUD
-    ),
+# Reus
+
+GRUPO_REUS_PJUD = GrupoTerritorio(
+    nombre="Reus (partido judicial)",
+    nivel="PJUD",
+    codigos=COD_REUS_PJUD
+)
+
+GRUPOS_PROYECTO_REUS: list[GrupoTerritorio] = [
+    GRUPO_REUS_PJUD,
     GrupoTerritorio(
         nombre="Provincia de Tarragona",
         nivel="PROV",

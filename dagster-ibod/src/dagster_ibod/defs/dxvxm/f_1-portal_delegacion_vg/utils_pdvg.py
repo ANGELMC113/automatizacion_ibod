@@ -2,6 +2,7 @@
 """Funciones para los assets del Portal Estadístico
 de la Delegación del Gobierno contra la Violencia de Género."""
 
+import dagster as dg
 import pandas as pd
 import re
 
@@ -44,7 +45,11 @@ def _extraer_anyos_como_enteros(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def leer_csv_pdvg(path: Path, columnas_necesarias: list[SimpleColumnSpec]) -> pd.DataFrame:
+def leer_csv_pdvg(
+    path: Path,
+    columnas_necesarias: list[SimpleColumnSpec],
+    fechas_actualizacion: FechasDataset,
+) -> pd.DataFrame:
     """
     Aplicar proceso estándar de lectura y limpieza inicial para datasets
     del Portal Estadístico de la Delegación del Gobierno contra la Violencia de Género.
@@ -64,7 +69,7 @@ def leer_csv_pdvg(path: Path, columnas_necesarias: list[SimpleColumnSpec]) -> pd
     df = limpieza_inicial(df, columnas_necesarias)
 
     # Limitar años al intervalo objetivo
-    df = df[df[ANYO].between(*obtener_intervalo_anual(FECHA_INICIO_ACTUALIZACION, FECHA_FIN_ACTUALIZACION))]
+    df = df[df[ANYO].between(*obtener_intervalo_anual(fechas_actualizacion.inicio, fechas_actualizacion.fin))]
 
     return df
 
@@ -147,14 +152,18 @@ def _cruzar_nivel_regional(
 ) -> pd.DataFrame:
     """
     Cruza una columna regional entre df y df_regional:
-    
+
+    - Elimina territorios de df_regional con código 0 (no asociados a autonomías o provincias)
     - Sustitye los valores de df[columna_nivel] por los de df_regional[columna_nivel] de acuerdo con el mapeo.
     - Añade df_regional[columna_codigo] detrás de df.
     """
     # Sustituir por los nombres
     df[columna_nivel] = df[columna_nivel].map(mapeo)
 
-    # 3. Recuperar códigos de forma independiente
+    # Quitar territorios no asociados a autonomías o provincias
+    df_regional = df_regional[df_regional[columna_codigo] > 0]
+
+    # Recuperar códigos de forma independiente
     ref = df_regional[[columna_nivel, columna_codigo]].drop_duplicates()
 
     df = df.merge(
@@ -343,11 +352,11 @@ def filtrar_poblacion_territorios(
     lista_anyos = [int(anyos)] if isinstance(anyos, int) else [int(a) for a in anyos]
 
     if modo_poblacion == "mujeres":
-        mask_grupo = (df_poblacion["Edades"] == "Todas las edades") & (
+        mask_grupo = (df_poblacion[EDAD] == "Todas las edades") & (
             df_poblacion["Sexo"] == "Mujeres"
         )
     elif modo_poblacion == "menores":
-        mask_grupo = (df_poblacion["Edades"] == "Menores") & (
+        mask_grupo = (df_poblacion[EDAD] == "Menores") & (
             df_poblacion["Sexo"] == "Total"
         )
     else:
@@ -463,6 +472,7 @@ def construir_acumulado_tasa_territorial(
         .sum()
     )
 
+    # Filtrar población del último año
     pob_ultimo = filtrar_poblacion_territorios(
         df_poblacion,
         modo_poblacion=modo_poblacion,
@@ -471,20 +481,23 @@ def construir_acumulado_tasa_territorial(
         anyos=ultimo_anyo
     ).drop(columns=[ANYO, col_terr])
 
-    df_base = (
-        acum_terr.merge(pob_ultimo, on=col_cod, how="left")
-        .merge(df_geometrias[[col_cod, "geometry"]], on=col_cod, how="left")
+    # Añadir población al dataset principal
+    df = acum_terr.merge(pob_ultimo, on=col_cod, how="left")
+
+    # Calcular tasa
+    df = tasa_categorica(
+        df=df,
+        columna_principal=col_terr,
+        columnas_valor=[col_indicador, VALOR],
+        funcion_serie=lambda df: (df[col_indicador] / df[VALOR].replace(0, float("nan")) * 1e6).round(2),
+        df_geometrias=df_geometrias
     )
 
-    # Ordenar df_base por código territorial antes de construir los DataFrames por idioma
-        # Asegurar tipo entero antes de fusionar y ordenar
-    df_base[col_cod] = pd.to_numeric(df_base[col_cod], errors="raise").astype(int)
-    df_base = df_base.sort_values(by=col_cod, ignore_index=True)
+    # Ordenar por código territorial
+    df.sort_values(col_cod, inplace=True)
 
-
-    total_serie = df_base[col_indicador].fillna(0).astype(int)
-    pob_serie = pd.to_numeric(df_base["Valor"], errors="coerce")
-    tasa_serie = (total_serie / pob_serie.replace(0, float("nan"))) * 1e6
+    # Seleccionar y ordenar columnas
+    df = df[[GEOMETRY, col_terr, CALCULO, col_indicador, VALOR]]
 
     # Traducción de modos
     modo_pob_por_idioma = {
@@ -511,29 +524,18 @@ def construir_acumulado_tasa_territorial(
     resultados: dict[str, pd.DataFrame] = {}
 
     for idioma, plantillas in nombres_columnas.items():
-        etiqueta_modo = modo_pob_por_idioma.get(idioma, {}).get(
-            str(modo_poblacion), str(modo_poblacion)
-        )
-        col_terr_idioma = col_terr_por_idioma.get(idioma, {}).get(
-            modo_territorio, col_terr
-        )
 
         ctx_formato = {
             "rango": rango,
             "anyo": ultimo_anyo,
-            "modo_poblacion": etiqueta_modo,
+            "modo_poblacion": modo_pob_por_idioma.get(idioma, {}).get(str(modo_poblacion), str(modo_poblacion)),
         }
 
-        col_total = plantillas["nombre_col_total"].format(**ctx_formato)
-        col_tasa = plantillas["nombre_col_tasa"].format(**ctx_formato)
-        col_pob = plantillas["nombre_col_poblacion"].format(**ctx_formato)
-
-        resultados[idioma] = pd.DataFrame({
-            "geometry": df_base["geometry"],
-            col_terr_idioma: df_base[col_terr],
-            col_tasa: tasa_serie,
-            col_total: total_serie,
-            col_pob: pob_serie,
+        resultados[idioma] = df.rename(columns={
+            col_terr: col_terr_por_idioma.get(idioma, {}).get(modo_territorio, col_terr),
+            CALCULO:        plantillas["nombre_col_tasa"].format(**ctx_formato),
+            col_indicador:  plantillas["nombre_col_total"].format(**ctx_formato),
+            VALOR:          plantillas["nombre_col_poblacion"].format(**ctx_formato),
         })
 
     return resultados

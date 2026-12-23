@@ -14,29 +14,35 @@ from .utils_ine import *
 
 # Descarga automática __________________________________________________________________________________________
 
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
+
 CODIGO_TABLA = "56945"
 
 SEXOS = ["Hombres", "Mujeres"]
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_4_d_1_4",
-        "idioma": "esp",
-    },
-)
-def codigos_provincias_ine(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_4_d_1_4__codigos_provincias_ine__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Descarga de los códigos y nombres de provincia del INE.
     Si falla, devuelve una versión antigua.
     """
     CODIGO_GRUPO = "113389"
 
+    columnas_necesarias = [NOMBRE, COD_PROV]
+
+    specs_columnas_necesarias: list[SimpleColumnSpec] = [
+        COLUMNS_SPECS[columna] for columna in columnas_necesarias
+    ]
+
     try:
         # Extraer códigos de provincia
-        df = valores_grupostabla(CODIGO_TABLA, CODIGO_GRUPO)[["Nombre", "Codigo"]] \
-            .rename(columns={"Codigo": COD_PROV})
+        df = valores_grupostabla(CODIGO_TABLA, CODIGO_GRUPO)
+
+        # Limpieza de NaNs + schema matching
+        df = limpieza_inicial(df, specs_columnas_necesarias)
+
+        df = df[columnas_necesarias].rename(columns={NOMBRE: PROV})
 
         return exportar_pandas_df(context, df)
 
@@ -72,16 +78,19 @@ def _construir_intervalos_poblacion(
 
     return intervalos
 
-INTERVALOS_POBLACION = _construir_intervalos_poblacion(FECHA_INICIO_ACTUALIZACION, FECHA_FIN_ACTUALIZACION)
+INTERVALOS_POBLACION = _construir_intervalos_poblacion(*FECHAS_ACTUALIZACION)
 
 
 def _comprobar_poblacion(df: pd.DataFrame) -> None:
     """
     Comprobar que el dataset de población es correcto.
+    Se debe aplicar **tras el schema matching**.
     """
+    anyo_inicio_act, anyo_fin_act = obtener_intervalo_anual(*FECHAS_ACTUALIZACION)
+
     # Comprobar que se ha descargado los años objetivo
-    anyos_esperados = {str(a) for a in range(ANYO_INICIO_ACTUALIZACION, ANYO_FIN_ACTUALIZACION + 1)}
-    anyos_obtenidos = {str(a) for a in df["Anyo"].dropna().unique()}
+    anyos_esperados = {str(a) for a in range(anyo_inicio_act, anyo_fin_act + 1)}
+    anyos_obtenidos = {str(a) for a in df[ANYO].dropna().unique()}
     assert anyos_obtenidos == anyos_esperados, (
         f"Se esperaban los años {sorted(anyos_esperados)}, "
         f"pero se han obtenido {sorted(anyos_obtenidos)}."
@@ -94,21 +103,21 @@ def _comprobar_poblacion(df: pd.DataFrame) -> None:
     assert (df["T3_Periodo"] != "1 de enero de").sum() == 0
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_4_d_1_1",
-        "idioma": "esp",
-    },
-)
-def poblacion_totales_provincias(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_4_d_1_1__poblacion_totales_provincias__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Descarga de la población por provincia y sexo,
     sin desagregar por edad.
     """
+    columnas_necesarias = [NOMBRE, ANYO, VALOR]
+    
+    specs_columnas_necesarias: list[SimpleColumnSpec] = [
+        COLUMNS_SPECS[columna] for columna in columnas_necesarias
+    ]
+    
     if INTERVALOS_POBLACION is None:
         context.log.warning("El intervalo no contiene ningún año completo; se omite la descarga de población.")
-        df_vacio = pd.DataFrame(columns=["Nombre", ANYO, "Valor"])
+        df_vacio = pd.DataFrame(columns=[NOMBRE, ANYO, VALOR])
         return exportar_pandas_df(context, df_vacio)
 
     # Descargar población por provincia y sexo
@@ -119,62 +128,78 @@ def poblacion_totales_provincias(context: dg.AssetExecutionContext) -> dg.Output
 
     df = datos_tabla_auto(CODIGO_TABLA, intervalos=INTERVALOS_POBLACION, params=params)
 
+    # Limpieza de NaNs + schema matching
+    df = limpieza_inicial(df, specs_columnas_necesarias)
+    
     _comprobar_poblacion(df)
 
-    # Seleccionar y renombrar columnas
-    df = df[["Nombre", "Anyo", "Valor"]].rename(columns={"Anyo": ANYO})
+    # Seleccionar columnas
+    df = df[columnas_necesarias]
         
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_4_d_1_2",
-        "idioma": "esp",
-    },
-)
-def poblacion_menores_provincias(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_4_d_1_2__poblacion_menores_provincias__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Descarga de la población por provincia y sexo,
     edades de 0 a 17 años.
     """
+    columnas_necesarias = [NOMBRE, ANYO, VALOR, EDAD]
+    
+    specs_columnas_necesarias: list[SimpleColumnSpec] = [
+        COLUMNS_SPECS[columna] for columna in columnas_necesarias
+    ]
+
     if INTERVALOS_POBLACION is None:
         context.log.warning("El intervalo no contiene ningún año completo; se omite la descarga de población.")
-        df_vacio = pd.DataFrame(columns=["Nombre", ANYO, "Valor", "Edades"])
+        df_vacio = pd.DataFrame(columns=[NOMBRE, ANYO, VALOR, EDAD])
         return exportar_pandas_df(context, df_vacio)
 
     CODIGO_GRUPO = "113388"
 
+    # Subset: df_edades ----------
+
+    columnas_necesarias_df_edades = [ID, NOMBRE, VARIABLE_ID]
+    
+    specs_columnas_necesarias_df_edades: list[SimpleColumnSpec] = [
+        COLUMNS_SPECS[columna] for columna in columnas_necesarias_df_edades
+    ]
+
     df_edades = valores_grupostabla(CODIGO_TABLA, CODIGO_GRUPO, det=1)
+
+    # Limpieza de NaNs + schema matching
+    df_edades = limpieza_inicial(df_edades, specs_columnas_necesarias_df_edades)
 
     # IDs de las edades de 0 a 17 años
     edades = df_edades[
-        df_edades["Nombre"].isin(
+        df_edades[NOMBRE].isin(
             [f"{i} años" if i != 1 else "1 año" for i in range(18)]
         )
-    ][["Id", "Nombre", "Variable.Id"]].copy()
+    ][columnas_necesarias_df_edades].copy()
+
+    # ----------
 
     def descargar_edad(edad):
-        print(f"Descargando {edad['Nombre']}...")
+        print(f"Descargando {edad[NOMBRE]}...")
 
         df = datos_tabla_auto(
             CODIGO_TABLA,
             intervalos=INTERVALOS_POBLACION,
             params={
                 "tip": "A",
-                "tv": f"{edad['Variable.Id']}:{edad['Id']}"
+                "tv": f"{edad[VARIABLE_ID]}:{edad[ID]}"
             },
         )
 
-        df["Edades"] = edad["Nombre"]
+        df[EDAD] = edad[NOMBRE]
         return df
 
     resultados = []
 
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
         futures = {
-            executor.submit(descargar_edad, edad): edad["Nombre"]
+            executor.submit(descargar_edad, edad): edad[NOMBRE]
             for _, edad in edades.iterrows()
         }
 
@@ -183,10 +208,13 @@ def poblacion_menores_provincias(context: dg.AssetExecutionContext) -> dg.Output
             
     df = pd.concat(resultados, ignore_index=True)
 
+    # Limpieza de NaNs + schema matching
+    df = limpieza_inicial(df, specs_columnas_necesarias)
+
     _comprobar_poblacion(df)
 
     # Seleccionar y renombrar columnas
-    df = df[["Nombre", "Anyo", "Valor", "Edades"]].rename(columns={"Anyo": ANYO})
+    df = df[columnas_necesarias]
 
     return exportar_pandas_df(context, df)
 
@@ -195,35 +223,29 @@ COLUMNAS_SALIDA = [
     CCAA,
     PROV,
     ANYO,
-    "Edades",
-    "Sexo",
-    "Valor",
+    EDAD,
+    SEXO,
+    VALOR,
     COD_CCAA,
     COD_PROV,
 ]
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_4_d_1_3",
-        "idioma": "esp",
-    },
-)
-def poblacion_provincias_ine(
+@dg.asset
+def f_4_d_1_3__poblacion_provincias_ine__esp(
     context: dg.AssetExecutionContext,
-    poblacion_totales_provincias,
-    poblacion_menores_provincias,
-    codigos_provincias_ine,
-    ccaa_prov_muni
+    f_4_d_1_1__poblacion_totales_provincias__esp,
+    f_4_d_1_2__poblacion_menores_provincias__esp,
+    f_4_d_1_4__codigos_provincias_ine__esp,
+    f_11_d_1_4__ccaa_prov_muni__esp
 ) -> dg.Output:
     """
     Población por provincia, sexo y 2 grupos de edad.
     """
     # Cargar datos
-    poblacion_totales_provincias = tsv_a_pandas_df(poblacion_totales_provincias)
-    poblacion_menores_provincias = tsv_a_pandas_df(poblacion_menores_provincias)
-    codigos_provincias_ine = tsv_a_pandas_df(codigos_provincias_ine)
-    ccaa_prov_muni = tsv_a_pandas_df(ccaa_prov_muni)
+    poblacion_totales_provincias = tsv_a_pandas_df(f_4_d_1_1__poblacion_totales_provincias__esp)
+    poblacion_menores_provincias = tsv_a_pandas_df(f_4_d_1_2__poblacion_menores_provincias__esp)
+    df_cods = tsv_a_pandas_df(f_4_d_1_4__codigos_provincias_ine__esp)
+    ccaa_prov_muni = tsv_a_pandas_df(f_11_d_1_4__ccaa_prov_muni__esp)
 
     # Gestionar qué hacer si no hay filas
     totales_vacio = poblacion_totales_provincias.empty
@@ -245,11 +267,11 @@ def poblacion_provincias_ine(
         return exportar_pandas_df(context, df_vacio)
 
     # Concatenar verticalmente para tener un solo DataFrame
-    poblacion_totales_provincias["Edades"] = "Todas las edades"
+    poblacion_totales_provincias[EDAD] = "Todas las edades"
     df = pd.concat([poblacion_totales_provincias, poblacion_menores_provincias])
 
     # Pasar a enteros
-    df["Valor"] = df["Valor"].astype(int)
+    df[VALOR] = df[VALOR].astype(int)
         # No permite NaNs
 
     # Sustituir columna "Nombre" por "Provincia" y "Sexo"
@@ -257,7 +279,7 @@ def poblacion_provincias_ine(
     # 1. Provincia
 
     # Diccionario provincia -> nombre
-    provincias = codigos_provincias_ine["Nombre"].tolist()
+    provincias = df_cods[PROV].tolist()
 
     # Ordenar por longitud descendente para evitar coincidencias parciales
     provincias = sorted(provincias, key=len, reverse=True)
@@ -265,28 +287,27 @@ def poblacion_provincias_ine(
     # Extraer provincia del nombre de la serie
     patron = r"\b(" + "|".join(map(re.escape, provincias)) + r")\b"
 
-    df["Provincia"] = (
-        df["Nombre"]
+    df[PROV] = (
+        df[NOMBRE]
         .str.extract(patron, expand=False)
     )
 
     patron_sexo = r"\b(" + "|".join(SEXOS) + r")\b"
 
-    df["Sexo"] = (
-        df["Nombre"]
+    df[SEXO] = (
+        df[NOMBRE]
         .str.extract(patron_sexo, expand=False)
         .fillna("Total")
     )
 
-    df.drop(columns="Nombre", inplace=True)
+    df.drop(columns=NOMBRE, inplace=True)
 
     # Incorporar código de provincia ------------------------------
     df = df.merge(
-        codigos_provincias_ine[["Nombre", COD_PROV]],
-        left_on=PROV,
-        right_on="Nombre",
+        df_cods[[PROV, COD_PROV]],
+        on=PROV,
         how="left"
-    ).drop(columns=["Provincia", "Nombre"])
+    ).drop(columns=PROV)
 
     df[COD_PROV] = df[COD_PROV].astype(int)
 
@@ -296,19 +317,19 @@ def poblacion_provincias_ine(
     # Suma de los menores ------------------------------
 
     # 1. Mantener todas las edades
-    df_total = df[df["Edades"] == "Todas las edades"].copy()
+    df_total = df[df[EDAD] == "Todas las edades"].copy()
 
     # 2. Agrupar y sumar menores
     df_menores = (
-        df[df["Edades"] != "Todas las edades"]
+        df[df[EDAD] != "Todas las edades"]
         .groupby(
-            [ANYO, "Sexo", COD_PROV],
+            [ANYO, SEXO, COD_PROV],
             as_index=False
-        )["Valor"]
+        )[VALOR]
         .sum()
     )
 
-    df_menores["Edades"] = "Menores"
+    df_menores[EDAD] = "Menores"
 
     # 3. Concatenar
     df = pd.concat(
@@ -318,8 +339,8 @@ def poblacion_provincias_ine(
 
     # Comprobar categorías
     expected_categories = {
-        "Edades": {"Todas las edades", "Menores"},
-        "Sexo": {"Total", "Hombres", "Mujeres"}
+        EDAD: {"Todas las edades", "Menores"},
+        SEXO: {"Total", "Hombres", "Mujeres"}
     }
     for col, expected in expected_categories.items():
         assert set(df[col].unique()) == expected, (
@@ -343,27 +364,25 @@ def poblacion_provincias_ine(
 
     df[COD_CCAA] = df[COD_CCAA].fillna(0).astype(int)
     df.fillna("TOTAL", inplace=True)
-    df.sort_values(by=[ANYO, COD_CCAA, COD_PROV, "Edades", "Sexo"], inplace=True)
+    df.sort_values(by=[ANYO, COD_CCAA, COD_PROV, EDAD, SEXO], inplace=True)
 
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_4_h_2",
-        "idioma": "esp",
-    },
-)
-def poblacion_ine_historico(
+@dg.asset(tags={"historico": ""})
+def f_4_h_2__poblacion_ine_historico__esp(
     context: dg.AssetExecutionContext,
-    poblacion_provincias_ine,
+    f_4_d_1_3__poblacion_provincias_ine__esp,
 ) -> dg.Output:
     """
     Actualizar dataset histórico de población del INE.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, poblacion_provincias_ine)
+    df = actualizar_historico(
+        context,
+        f_4_d_1_3__poblacion_provincias_ine__esp,
+        FECHAS_ACTUALIZACION,
+    )
 
     # Ordenar
     df = df.sort_values(COLUMNAS_SALIDA)

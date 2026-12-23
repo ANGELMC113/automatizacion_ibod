@@ -2,7 +2,6 @@
 # d_1 / h_1: Atencions dels Serveis i oficines d'informació i atenció a les dones
     # i Oficines de l’Institut Català de les Dones
 
-
 # Dependencias _________________________________________________________________________________________________
 
 import calendar
@@ -80,8 +79,7 @@ def _escape_soql_literal(value: str) -> str:
 
 def load_filtered_dataset(
     codigo_dataset: str,
-    start_date: pd.Timestamp = FECHA_INICIO_ACTUALIZACION,
-    end_date: pd.Timestamp = FECHA_FIN_ACTUALIZACION
+    fechas_actualizacion: FechasDataset
 ) -> Optional[str]:
     """
     Intenta generar la condición que permite descargar solo los años en el intervalo de interés.
@@ -91,7 +89,9 @@ def load_filtered_dataset(
         raise ValueError("'SELECT DISTINCT Any' ha dado un dataframe sin la columna 'Any'.")
 
     candidate_values = distinct_df["Any"].dropna().astype(str).unique().tolist()
-    matching_values = _filter_periods_in_range(candidate_values, start_date, end_date)
+    matching_values = _filter_periods_in_range(
+        candidate_values, fechas_actualizacion.inicio, fechas_actualizacion.fin
+    )
 
     if not matching_values:
         return None
@@ -102,6 +102,8 @@ def load_filtered_dataset(
 
 
 # Descarga automática __________________________________________________________________________________________
+
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
 
 CODIGO_DATASET = "imk8-b6zj"
 
@@ -122,20 +124,14 @@ SPECS_COLUMNAS_NECESARIAS: list[SimpleColumnSpec] = [
 ] + [COLUMNS_SPECS[columna] for columna in COLUMNAS_NECESARIAS]
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_5_d_1_1",
-        "idioma": "cat",
-    },
-)
-def descargar_registro_siad(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_5_d_1_1__descargar_registro_siad__cat(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Descarga del registro de los SIAD.
     """    
     # Búsqueda de intervalos temporales
     try:
-        condicion = load_filtered_dataset(CODIGO_DATASET)
+        condicion = load_filtered_dataset(CODIGO_DATASET, FECHAS_ACTUALIZACION)
         if condicion is not None:
             df = query_dades_obertes(CODIGO_DATASET, f"SELECT * WHERE {condicion} LIMIT 10000000")
         else:
@@ -178,25 +174,19 @@ MAPA_COMARCA_SIAD_A_TERRITORIAL: dict[str, str] = {
     "Conselh Generau d'Aran": "Aran",
 }
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_5_d_1_2",
-        "idioma": "cat",
-    },
-)
-def registro_siad_cruzado(
+@dg.asset
+def f_5_d_1_2__registro_siad_cruzado__cat(
     context: dg.AssetExecutionContext,
-    descargar_registro_siad,
-    prov_ambi_coma_muni
+    f_5_d_1_1__descargar_registro_siad__cat,
+    f_6_d_2_1__prov_ambi_coma_muni__cat
 ) -> dg.Output:
     """
     Cruce del registro de los SIAD con el dataset de comarcas, ámbitos y provincias.
     Añade códigos para los 3 territorios y añade las provincias.
     """    
     # Cargar datos
-    df = tsv_a_pandas_df(descargar_registro_siad)
-    df_territorial = tsv_a_pandas_df(prov_ambi_coma_muni)
+    df = tsv_a_pandas_df(f_5_d_1_1__descargar_registro_siad__cat)
+    df_territorial = tsv_a_pandas_df(f_6_d_2_1__prov_ambi_coma_muni__cat)
 
     # Normalizar COMARCA en df antes del cruce
     df[COMARCA] = df[COMARCA].replace(MAPA_COMARCA_SIAD_A_TERRITORIAL)
@@ -237,22 +227,16 @@ def registro_siad_cruzado(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_5_h_1",
-        "idioma": "cat",
-    },
-)
-def registro_siad_historico(
+@dg.asset(tags={"historico": ""})
+def f_5_h_1__registro_siad_historico__cat(
     context: dg.AssetExecutionContext,
-    registro_siad_cruzado,
+    f_5_d_1_2__registro_siad_cruzado__cat,
 ) -> dg.Output:
     """
     Actualizar dataset histórico del registro de los SIAD.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, registro_siad_cruzado)
+    df = actualizar_historico(context, f_5_d_1_2__registro_siad_cruzado__cat, FECHAS_ACTUALIZACION)
 
     # Ordenar
     df = df.sort_values([ANYO_CAT, *COLUMNAS_NECESARIAS])
@@ -264,23 +248,17 @@ def registro_siad_historico(
 
 ANYO_INICIO_V_1_4 = 2010
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_1_4",
-        "idioma": "cat",
-    },
-)
-def siad_atencions_anuals(
+@dg.asset(tags={"catalunya": ""})
+def v_1_4__siad_atencions_anuals__cat(
     context: dg.AssetExecutionContext,
-    registro_siad_historico,
+    f_5_h_1__registro_siad_historico__cat,
 ) -> dg.Output:
     """Dones ateses (primera atenció) anuals a Catalunya des del 2010."""
 
     nom_indicador = "Dones ateses per VdG"
 
     # Cargar datos y seleccionar columnas
-    df = tsv_a_pandas_df(registro_siad_historico)[[ANYO_CAT, SEXO_CAT, ATENCIO, DETECCIO_VM]]
+    df = tsv_a_pandas_df(f_5_h_1__registro_siad_historico__cat)[[ANYO_CAT, SEXO_CAT, ATENCIO, DETECCIO_VM]]
 
     # Filtrar
     df = df[
@@ -313,36 +291,27 @@ ANYO_INICIO_LLEIDA = 2019
 
 
 @dg.multi_asset(
-    #group_name="siad_atencions_anuals_aj_lleida",
     outs={
         "esp": dg.AssetOut(
-            key="siad_atencions_anuals_aj_lleida_esp",
-            tags={
-                "proyecto": "lleida",
-                "codigo": "v_2_3",
-                "idioma": "esp",
-            },
+            key="v_2_3__siad_atencions_anuals_aj_lleida__esp",
+            tags={"lleida": ""},
         ),
         "cat": dg.AssetOut(
-            key="siad_atencions_anuals_aj_lleida_cat",
-            tags={
-                "proyecto": "lleida",            
-                "codigo": "v_2_3",
-                "idioma": "cat",
-            },
+            key="v_2_3__siad_atencions_anuals_aj_lleida__cat",
+            tags={"lleida": ""},
         ),
     },
 )
-def siad_atencions_anuals_aj_lleida(
+def v_2_3__siad_atencions_anuals_aj_lleida(
     context: dg.AssetExecutionContext,
-    registro_siad_historico,
+    f_5_h_1__registro_siad_historico__cat,
 ) -> Generator[dg.Output, None, None]:
     """Atencions anuals (primera o altres atencions) a l'Ajuntament de Lleida."""
 
     nom_indicador = "Atencions a dones"
 
     # Cargar datos y seleccionar columnas
-    df = tsv_a_pandas_df(registro_siad_historico)[[ANYO_CAT, SIAD, SEXO_CAT, ATENCIO]]
+    df = tsv_a_pandas_df(f_5_h_1__registro_siad_historico__cat)[[ANYO_CAT, SIAD, SEXO_CAT, ATENCIO]]
 
     # Filtrar
     df = df[
@@ -356,11 +325,6 @@ def siad_atencions_anuals_aj_lleida(
         SEXO_CAT: nom_indicador
     })[[ANYO_CAT, nom_indicador]]
 
-    # Dar formato acorrecto a las columnas numéricas
-    df[nom_indicador] = pd.to_numeric(
-        df[nom_indicador], errors="coerce"
-    ).astype("Int64") # Conservamos espacios asignados como NaN para los valores sin definir
-
     yield from exportar_varios_pandas_df(context, {
         "esp": df.rename(columns={**TRADUCTOR_CAT_ESP, nom_indicador: "Atenciones a mujeres"}),
         "cat": df,
@@ -368,7 +332,6 @@ def siad_atencions_anuals_aj_lleida(
 
 
 # Categorías ---------------------------------------------------------------------------------------------------
-
 
 def _construir_tabla_categorica(
     df: pd.DataFrame,
@@ -390,7 +353,7 @@ def _construir_tabla_categorica(
     df_grouped = (
         df.groupby([ANYO_CAT, col_categoria], dropna=False)
         .size()
-        .unstack(fill_value=pd.NA)
+        .unstack(fill_value=pd.NA) # type: ignore
     )
 
     # Asegurar el orden exacto de columnas y todos los años desde anyo_inicio
@@ -662,44 +625,31 @@ def _crear_multi_asset_categorias_siad_lleida(cfg: ConfigCategoria) -> dg.Assets
         description=f"Atencions anuals per {cfg.col_categoria} a l'Ajuntament de Lleida",
         outs={
             "esp": dg.AssetOut(
-                key=f"siad_atencions_{cfg.nombre_base}_aj_lleida_esp",
-                tags={
-                    "proyecto": "lleida",
-                    "codigo": cfg.codigo,
-                    "idioma": "esp"
-                },
+                key=f"{cfg.codigo}__siad_atencions_{cfg.nombre_base}_aj_lleida__esp",
+                tags={"lleida": ""}
             ),
             "cat": dg.AssetOut(
-                key=f"siad_atencions_{cfg.nombre_base}_aj_lleida_cat",
-                tags={
-                    "proyecto": "lleida",
-                    "codigo": cfg.codigo,
-                    "idioma": "cat"
-                },
+                key=f"{cfg.codigo}__siad_atencions_{cfg.nombre_base}_aj_lleida__cat",
+                tags={"lleida": ""},
             ),
         },
     )
     def _asset_categorias_siad_territorio(
         context: dg.AssetExecutionContext,
-        registro_siad_historico,
+        f_5_h_1__registro_siad_historico__cat,
     ) -> Generator[dg.Output, None, None]:
         
         df_cat = _construir_tabla_categorica_lleida(
-            registro_siad_historico=registro_siad_historico,
+            registro_siad_historico=f_5_h_1__registro_siad_historico__cat,
             col_categoria=cfg.col_categoria,
             categorias=cfg.categorias,
             mapeo_categorias=cfg.mapeo_categorias or None,
         )
 
-        df_esp = df_cat.rename(columns={**TRADUCTOR_CAT_ESP, **cfg.traductor_esp})
-
-        yield from exportar_varios_pandas_df(
-            context, 
-            {
-                "esp": df_esp,
-                "cat": df_cat
-            }
-        )
+        yield from exportar_varios_pandas_df(context, {
+            "esp": df_cat.rename(columns={**TRADUCTOR_CAT_ESP, **cfg.traductor_esp}),
+            "cat": df_cat
+        })
 
     return _asset_categorias_siad_territorio
 
@@ -846,48 +796,35 @@ def _crear_multi_asset_categorias_siad_icd(cfg: ConfigCategoria) -> dg.AssetsDef
         description=f"Atencions anuals per {cfg.col_categoria}.",
         outs={
             "esp": dg.AssetOut(
-                key=f"siad_atencions_{cfg.nombre_base}_esp",
-                tags={
-                    "proyecto": "icd",
-                    "codigo": cfg.codigo,
-                    "idioma": "esp"
-                },
+                key=f"{cfg.codigo}__siad_atencions_{cfg.nombre_base}__esp",
+                tags={"icd": ""},
             ),
             "cat": dg.AssetOut(
-                key=f"siad_atencions_{cfg.nombre_base}_cat",
-                tags={
-                    "proyecto": "icd",
-                    "codigo": cfg.codigo,
-                    "idioma": "cat"
-                },
+                key=f"{cfg.codigo}__siad_atencions_{cfg.nombre_base}__cat",
+                tags={"icd": ""},
             ),
         },
     )
     def _asset_categorias_siad_territorio(
         context: dg.AssetExecutionContext,
-        registro_siad_historico,
+        f_5_h_1__registro_siad_historico__cat,
     ) -> Generator[dg.Output, None, None]:
         
         df_cat = _construir_tabla_categorica_icd(
-            registro_siad_historico=registro_siad_historico,
+            registro_siad_historico=f_5_h_1__registro_siad_historico__cat,
             col_categoria=cfg.col_categoria,
             categorias=cfg.categorias,
             mapeo_categorias=cfg.mapeo_categorias or None,
         )
 
-        df_esp = df_cat.rename(columns={**TRADUCTOR_CAT_ESP, **cfg.traductor_esp})
-
-        yield from exportar_varios_pandas_df(
-            context, 
-            {
-                "esp": df_esp,
-                "cat": df_cat
-            }
-        )
+        yield from exportar_varios_pandas_df(context, {
+            "esp": df_cat.rename(columns={**TRADUCTOR_CAT_ESP, **cfg.traductor_esp}),
+            "cat": df_cat
+        })
 
     return _asset_categorias_siad_territorio
 
 
-assets_categoricos_lleida: list[dg.AssetsDefinition] = [
+assets_categoricos_icd: list[dg.AssetsDefinition] = [
     _crear_multi_asset_categorias_siad_icd(cfg) for cfg in CONFIGS_CATEGORICAS_ICD
 ]

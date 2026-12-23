@@ -24,14 +24,8 @@ SPECS_COLUMNAS_NECESARIAS: list[SimpleColumnSpec] = [
 ]
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_5_d_7_1",
-        "idioma": "esp",
-    },
-)
-def descargar_partidos_judiciales(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_5_d_7_1__descargar_partidos_judiciales__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Descarga del dataset de partidos judiciales de España.
     """    
@@ -48,24 +42,18 @@ def descargar_partidos_judiciales(context: dg.AssetExecutionContext) -> dg.Outpu
 CODIGO_PROVINCIA_CEUTA = 51
 CODIGO_PROVINCIA_MEILLA = 52
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_5_d_7_2",
-        "idioma": "esp",
-    },
-)
-def ccaa_prov_pjud(
+@dg.asset
+def f_5_d_7_2__ccaa_prov_pjud__esp(
     context: dg.AssetExecutionContext,
-    descargar_partidos_judiciales,
-    ccaa_prov_muni
+    f_5_d_7_1__descargar_partidos_judiciales__esp,
+    f_11_d_1_4__ccaa_prov_muni__esp
 ) -> dg.Output:
     """
     Cruzar partidos judiciales con provincias y CCAA.
     Mapeo manual de Ceuta y Melilla a 51 y 52 (a nivel judicial, pertenecen a Andalucía).
     """    
     # Cargar datos
-    df = tsv_a_pandas_df(descargar_partidos_judiciales, dtype=str)
+    df = tsv_a_pandas_df(f_5_d_7_1__descargar_partidos_judiciales__esp, dtype=str)
 
     # Extraer código de provincia
     df[COD_PROV] = df[COD_PJUD].astype(str).str[:2].astype(int)
@@ -82,7 +70,7 @@ def ccaa_prov_pjud(
         )
 
     # Cargar datos de provincias y CCAA
-    df_ign = tsv_a_pandas_df(ccaa_prov_muni)[[CCAA, COD_CCAA, PROV, COD_PROV]].drop_duplicates()
+    df_ign = tsv_a_pandas_df(f_11_d_1_4__ccaa_prov_muni__esp)[[CCAA, COD_CCAA, PROV, COD_PROV]].drop_duplicates()
 
     # Asegurar mismo tipo en la clave de cruce
     df_ign[COD_PROV] = df_ign[COD_PROV].astype(int)

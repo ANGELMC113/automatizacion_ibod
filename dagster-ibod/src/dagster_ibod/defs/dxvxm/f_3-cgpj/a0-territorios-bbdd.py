@@ -4,12 +4,10 @@
 # Dependencias _________________________________________________________________________________________________
 
 import dagster as dg
-import duckdb
 import pandas as pd
 import re
 
 from bs4 import BeautifulSoup
-from typing import Generator, Sequence
 
 from dagster_ibod.asset_imports import *
 
@@ -33,14 +31,8 @@ def parse_select_options(html: str) -> dict[str, str]:
         if option.has_attr("value")
     }
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_3_d_0_1",
-        "idioma": "esp",
-    },
-)
-def territorios_bbdd_cgpj(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_3_d_0_1__territorios_bbdd_cgpj__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Lee los HTML con los territorios y códigos de la BBDD del CGPJ.
     Solo se deben actualizar los HTML si hay errores más tarde.
@@ -82,25 +74,19 @@ def territorios_bbdd_cgpj(context: dg.AssetExecutionContext) -> dg.Output:
 
 # Transformaciones _____________________________________________________________________________________________
 
-@dg.asset(
-tags={
-    "proyecto": "generico",
-    "codigo": "f_3_d_0_2",
-    "idioma": "esp",
-},
-)
-def territorios_bbdd_cgpj_cruzado(
+@dg.asset
+def f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp(
     context: dg.AssetExecutionContext,
-    territorios_bbdd_cgpj,
-    ccaa_prov_pjud
+    f_3_d_0_1__territorios_bbdd_cgpj__esp,
+    f_5_d_7_2__ccaa_prov_pjud__esp
 ) -> dg.Output:
     """
     Añade nombres estándar a los territorios del CGPJ.
     """
     try:
         # Cargar datos
-        df_agr_cgpj = tsv_a_pandas_df(territorios_bbdd_cgpj)
-        ccaa_prov_pjud = tsv_a_pandas_df(ccaa_prov_pjud)
+        df_agr_cgpj = tsv_a_pandas_df(f_3_d_0_1__territorios_bbdd_cgpj__esp)
+        ccaa_prov_pjud = tsv_a_pandas_df(f_5_d_7_2__ccaa_prov_pjud__esp)
 
         # Calcular códigos estándar
 
@@ -119,7 +105,7 @@ def territorios_bbdd_cgpj_cruzado(
             errors="coerce",
         ).astype("Int64")
 
-        df_agr_cgpj[COD_PJUD] = (df_agr_cgpj[COD_PROV] * 100 + pjud_seq).astype("Int64")
+        df_agr_cgpj[COD_PJUD] = (df_agr_cgpj[COD_PROV].mul(100) + pjud_seq).astype("Int64")
 
         # Poner Ceuta y Melilla en sus propias regiones
         df_agr_cgpj.loc[df_agr_cgpj[COD_PJUD] == 1112, [COD_CCAA, COD_PROV]] = [18, 51]

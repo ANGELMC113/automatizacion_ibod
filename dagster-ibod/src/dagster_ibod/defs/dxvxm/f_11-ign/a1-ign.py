@@ -1,6 +1,5 @@
-# Dataset fuente: AU Administrative unit
-# f_11
-# d_1
+# f_11: Instituto Geográfico Nacional
+# d_1: AU Administrative unit
 
 # Dependencias _________________________________________________________________________________________________
 
@@ -90,7 +89,8 @@ def procesar_gdf(
     nivel = gdf["nationallevelname"].iloc[0]
 
     gdf = gdf.rename(columns={
-        "nameunit": nivel
+        "nameunit": nivel,
+        "geometry": GEOMETRY
     }).drop(columns="nationallevelname")
 
      # Comprobar que contiene al menos una de las columnas estándar
@@ -113,8 +113,8 @@ def procesar_gdf(
             "Ceuta", "Melilla"
         ])
 
-        gdf.loc[mascara, "geometry"] = (
-            gdf.loc[mascara, "geometry"]
+        gdf.loc[mascara, GEOMETRY] = (
+            gdf.loc[mascara, GEOMETRY]
             .centroid
             .buffer(radio_ciudades_autonomas * 1000)
         )
@@ -122,28 +122,28 @@ def procesar_gdf(
     # 3. --------------------
     # Simplificar geometrías
 
-    gdf["geometry"] = (
+    gdf[GEOMETRY] = (
         gdf.geometry.simplify(
             tolerance=tolerancia,
             preserve_topology=True
         )
     )
 
-    gdf["geometry"] = (
+    gdf[GEOMETRY] = (
         gdf.geometry.make_valid()
     )
 
     # 4. --------------------
     # Suavizar líneas
 
-    gdf["geometry"] = (
+    gdf[GEOMETRY] = (
         gdf.geometry
         .buffer(-distancia)
         .buffer(distancia)
     )
 
     # Volver al CRS original
-    gdf = gdf.to_crs(crs_original)
+    gdf = gdf.to_crs(crs_original) # type: ignore
 
     return gdf
 
@@ -156,14 +156,8 @@ BASE_URL = "https://api-features.ign.es/collections/administrativeunit/items"
 """API del IGN"""
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_11_d_1_1",
-        "idioma": "esp",
-    }
-)
-def geometrias_ccaa(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_11_d_1_1__geometrias_ccaa__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Descarga de las geometrías de CCAA.
     Si falla, devuelve una versión antigua.
@@ -185,10 +179,10 @@ def geometrias_ccaa(context: dg.AssetExecutionContext) -> dg.Output:
         )
 
         # Convert GeoDataFrame to regular DataFrame
-        df = pd.DataFrame(gdf.drop(columns="geometry"))
+        df = pd.DataFrame(gdf.drop(columns=GEOMETRY))
 
         # Add GeoJSON geometry as a string column
-        df["geometry"] = gdf.geometry.apply(
+        df[GEOMETRY] = gdf.geometry.apply(
             lambda geom: json.dumps(geom.__geo_interface__)
         )
         
@@ -198,14 +192,8 @@ def geometrias_ccaa(context: dg.AssetExecutionContext) -> dg.Output:
         return version_antigua(context, error)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_11_d_1_2",
-        "idioma": "esp",
-    }
-)
-def geometrias_prov(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_11_d_1_2__geometrias_prov__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Descarga de las geometrías de provincias.
     Si falla, devuelve una versión antigua.
@@ -227,10 +215,10 @@ def geometrias_prov(context: dg.AssetExecutionContext) -> dg.Output:
         )
 
         # Convert GeoDataFrame to regular DataFrame
-        df = pd.DataFrame(gdf.drop(columns="geometry"))
+        df = pd.DataFrame(gdf.drop(columns=GEOMETRY))
 
         # Add GeoJSON geometry as a string column
-        df["geometry"] = gdf.geometry.apply(
+        df[GEOMETRY] = gdf.geometry.apply(
             lambda geom: json.dumps(geom.__geo_interface__)
         )
         
@@ -240,14 +228,8 @@ def geometrias_prov(context: dg.AssetExecutionContext) -> dg.Output:
         return version_antigua(context, error)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_11_d_1_3",
-        "idioma": "esp",
-    }
-)
-def geometrias_muni(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_11_d_1_3__geometrias_muni__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Descarga de las geometrías de municipios.
     Si falla, devuelve una versión antigua.
@@ -269,10 +251,10 @@ def geometrias_muni(context: dg.AssetExecutionContext) -> dg.Output:
         )
 
         # Convert GeoDataFrame to regular DataFrame
-        df = pd.DataFrame(gdf.drop(columns="geometry"))
+        df = pd.DataFrame(gdf.drop(columns=GEOMETRY))
 
         # Add GeoJSON geometry as a string column
-        df["geometry"] = gdf.geometry.apply(
+        df[GEOMETRY] = gdf.geometry.apply(
             lambda geom: json.dumps(geom.__geo_interface__)
         )
     
@@ -284,18 +266,12 @@ def geometrias_muni(context: dg.AssetExecutionContext) -> dg.Output:
 
 # Transformaciones _____________________________________________________________________________________________
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_11_d_1_4",
-        "idioma": "esp",
-    }
-)
-def ccaa_prov_muni(
+@dg.asset
+def f_11_d_1_4__ccaa_prov_muni__esp(
     context: dg.AssetExecutionContext,
-    geometrias_ccaa,
-    geometrias_prov,
-    geometrias_muni,
+    f_11_d_1_1__geometrias_ccaa__esp,
+    f_11_d_1_2__geometrias_prov__esp,
+    f_11_d_1_3__geometrias_muni__esp,
 ) -> dg.Output:
     """
     Dataset puente de CCAA, prov y muni.
@@ -304,13 +280,13 @@ def ccaa_prov_muni(
     """
     try:
         # Cargar datos
-        geometrias_ccaa = tsv_a_pandas_df(geometrias_ccaa)
-        geometrias_prov = tsv_a_pandas_df(geometrias_prov)
-        geometrias_muni = tsv_a_pandas_df(geometrias_muni)
+        geometrias_ccaa = tsv_a_pandas_df(f_11_d_1_1__geometrias_ccaa__esp)
+        geometrias_prov = tsv_a_pandas_df(f_11_d_1_2__geometrias_prov__esp)
+        geometrias_muni = tsv_a_pandas_df(f_11_d_1_3__geometrias_muni__esp)
 
         # Crear DataFrame de municipios con códigos auxiliares
 
-        df_muni = geometrias_muni.drop(columns="geometry").copy()
+        df_muni = geometrias_muni.drop(columns=GEOMETRY).copy()
         del geometrias_muni
 
         df_muni["nationalcode"] = df_muni["nationalcode"].astype(str)
@@ -319,11 +295,11 @@ def ccaa_prov_muni(
 
         # Cambiar tipos corrtamente
 
-        df_prov = geometrias_prov.drop(columns=["nationalcode", "geometry"])
+        df_prov = geometrias_prov.drop(columns=["nationalcode", GEOMETRY])
         del geometrias_prov
         df_prov[COD_PROV] = df_prov[COD_PROV].astype(int)
 
-        df_ccaa = geometrias_ccaa.drop(columns=["nationalcode", "geometry"])
+        df_ccaa = geometrias_ccaa.drop(columns=["nationalcode", GEOMETRY])
         del geometrias_ccaa
         df_ccaa[COD_CCAA] = df_ccaa[COD_CCAA].astype(int)
     

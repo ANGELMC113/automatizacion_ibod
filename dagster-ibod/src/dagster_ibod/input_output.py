@@ -2,19 +2,14 @@
 """Funciones para la lectura y escritura de datos."""
 
 import dagster as dg
-import duckdb
 import pandas as pd
 
-from collections.abc import Generator, Mapping
+from collections.abc import Sequence, Generator, Mapping
 from pathlib import Path
 from typing import Optional
 
 from dagster_ibod.columns import *
-from dagster_ibod.config import (
-    FECHA_INICIO_ACTUALIZACION,
-    FECHA_FIN_ACTUALIZACION,
-    UMBRAL_DIFERENCIA_ACTUALIZACION
-)
+from dagster_ibod.config import FechasDataset, UMBRAL_DIFERENCIA_ACTUALIZACION
 from .utils import (
     buscar_version_mas_reciente,
     enriched_output,
@@ -105,7 +100,8 @@ def tsv_a_pandas_df(path: str | Path, **kwargs: Any) -> pd.DataFrame:
 
 # DuckDB IO ----------------------------------------------------------------------------------------------------
 
-# TODO
+# Sección sin desarrollar
+# import duckdb
 """
 DuckDB no tiene parámetros DECIMAL_SEPARATOR ni ENCODING (en la siguiente función se han puesto, pero no son
 correctos, darían error a fecha de diciembre de 2026).
@@ -254,80 +250,222 @@ def versiones_antiguas(
 
 # Datasets históricos / registros ______________________________________________________________________________
 
+class ValidacionHistoricoError(Exception):
+    """Error acumulado cuando una actualización histórica no supera las reglas."""
+
+
+def _validar_cobertura_temporal(
+    df_anterior: pd.DataFrame,
+    df_nuevo: pd.DataFrame,
+    columna_temporal: str,
+) -> set:
+    """
+    Comprueba que el conjunto de temporalidades del nuevo dataset
+    incluye todas las del histórico filtrado. Devuelve la intersección.
+
+    Levanta un ValueError si no se cumple.
+    """
+    periodos_anteriores = set(df_anterior[columna_temporal].dropna().unique())
+    periodos_nuevos = set(df_nuevo[columna_temporal].dropna().unique())
+
+    # Esto no debería suceder en ninguna ocasión, pero cubre posibles errores de diseño de código.
+    faltantes = sorted(periodos_anteriores - periodos_nuevos)
+    if faltantes:
+        raise ValueError(f"Faltan temporalidades en el nuevo dataset respecto al histórico: {faltantes}")
+
+    return periodos_anteriores & periodos_nuevos
+
+
+def _validar_conteo_filas(
+    df_anterior: pd.DataFrame,
+    df_nuevo: pd.DataFrame,
+    columna_temporal: str,
+    periodos_comunes: set,
+    umbral: float,
+) -> None:
+    """
+    Verifica que el número de filas por periodo no caiga más allá de `umbral`
+    (fracción permitida, p. ej. 0.2 -> máximo 20% de reducción).
+
+    Levanta un ValueError si no se cumple.
+    """
+    conteo_ant = df_anterior.groupby(columna_temporal).size()
+    conteo_nuevo = df_nuevo.groupby(columna_temporal).size()
+
+    errores_periodo: list[str] = []
+    for periodo in sorted(periodos_comunes):
+        n_ant = int(conteo_ant.get(periodo, 0))
+        n_nuevo = int(conteo_nuevo.get(periodo, 0))
+
+        # Esto no debería suceder si todos los intervalos tienen al menos una fila en df_anterior
+            # Evita ZeroDivisionError si se reusa esta función en otro lado
+        if n_ant == 0:
+            continue
+
+        caida_relativa = (n_ant - n_nuevo) / n_ant
+        if caida_relativa > umbral:
+            errores_periodo.append(
+                f"{periodo}: {n_ant} -> {n_nuevo} (caída {caida_relativa:.1%} > {umbral:.1%})"
+            )
+
+    if errores_periodo:
+        raise ValueError(
+            "Caída excesiva en el número de filas por temporalidad: "
+            + "; ".join(errores_periodo)
+        )
+
+
+def _validar_diferencias_contenido(
+    df_anterior: pd.DataFrame,
+    df_nuevo: pd.DataFrame,
+    columna_temporal: str,
+    periodos_comunes: set,
+    umbral: float,
+    columnas_excluir: Sequence[str] = (TIMESTAMP,),
+) -> None:
+    """
+    Compara fila a fila (tras ordenar de forma determinista) por cada periodo
+    y comprueba que la proporción de filas diferentes no supere `umbral`.
+
+    Levanta un ValueError si no se cumple.
+    """
+    cols_comparacion = [c for c in df_anterior.columns if c not in set(columnas_excluir)]
+
+    # Asegurar mismo orden de columnas en ambos DataFrames
+        # Estas columnas estarán en ambos DataFrames
+    cols_ordenadas = [c for c in cols_comparacion if c in df_nuevo.columns]
+
+    errores_periodo: list[str] = []
+    for periodo in sorted(periodos_comunes):
+        sub_ant = (
+            df_anterior.loc[df_anterior[columna_temporal] == periodo, cols_ordenadas]
+            .sort_values(by=cols_ordenadas, kind="mergesort", na_position="last")
+            .reset_index(drop=True)
+        )
+        sub_nuevo = (
+            df_nuevo.loc[df_nuevo[columna_temporal] == periodo, cols_ordenadas]
+            .sort_values(by=cols_ordenadas, kind="mergesort", na_position="last")
+            .reset_index(drop=True)
+        )
+
+        total_ref = max(len(sub_ant), len(sub_nuevo))
+
+        # Esto no debería suceder si todos los intervalos tienen al menos una fila en df_anterior
+            # Evita ZeroDivisionError si se reusa esta función en otro lado
+        if total_ref == 0:
+            continue
+
+        # Alinear longitudes para comparar posiciones comunes y contabilizar sobrantes
+        n_min = min(len(sub_ant), len(sub_nuevo))
+        # fillna con marcador evita que NaN == NaN dé False en comparaciones
+        marcador = "__NA_SENTINEL__"
+        iguales_en_comun = (
+            sub_ant.iloc[:n_min].fillna(marcador).values
+            == sub_nuevo.iloc[:n_min].fillna(marcador).values
+        ).all(axis=1)
+
+        filas_distintas = int((~iguales_en_comun).sum()) + abs(len(sub_ant) - len(sub_nuevo))
+        ratio_diferencia = filas_distintas / total_ref
+
+        if ratio_diferencia > umbral:
+            errores_periodo.append(
+                f"{periodo}: {filas_distintas}/{total_ref} filas distintas "
+                f"({ratio_diferencia:.1%} > {umbral:.1%})"
+            )
+
+    if errores_periodo:
+        raise ValueError(
+            "Diferencia de contenido por encima del umbral en: "
+            + "; ".join(errores_periodo)
+        )
+
+
 def _validar_cambios_historicos(
     df_anterior_periodo: pd.DataFrame,
     df_nuevo: pd.DataFrame,
+    columna_temporal: str,
     umbral_caida_filas: float = UMBRAL_DIFERENCIA_ACTUALIZACION,
     umbral_valores_distintos: float = UMBRAL_DIFERENCIA_ACTUALIZACION,
+    columnas_excluir: Sequence[str] = (TIMESTAMP,),
 ) -> None:
     """
-    Valida que los datos nuevos no reduzcan en más de un umbral el número de filas
-    ni superen un umbral de valores distintos respecto al tramo histórico sustituido.
+    Ejecuta todas las validaciones de actualización histórica y acumula
+    los errores para reportarlos juntos si alguno falla.
     """
-    n_anterior = len(df_anterior_periodo)
-    n_nuevo = len(df_nuevo)
+    for umbral in umbral_caida_filas, umbral_valores_distintos:
+        if not 0.0 <= umbral <= 1.0:
+            raise ValueError(f"Los umbrales deben estar entre 0 y 1, recibido: {umbral}")
 
-    # 1. Comprobar reducción de filas
-    if n_anterior > 0:
-        reduccion_filas = (n_anterior - n_nuevo) / n_anterior
-        if reduccion_filas > umbral_caida_filas:
-            raise ValueError(
-                f"Actualización cancelada: el número de filas se reduce un "
-                f"{reduccion_filas:.1%} ({n_anterior} -> {n_nuevo}), "
-                f"superando el límite permitido del {umbral_caida_filas:.0%}."
+    errores: list[str] = []
+    periodos_comunes: set = set()
+
+    # 1. Cobertura temporal
+    try:
+        periodos_comunes = _validar_cobertura_temporal(df_anterior_periodo, df_nuevo, columna_temporal)
+    except ValueError as exc:
+        errores.append(str(exc))
+        # Calculamos la intersección igualmente para buscar otros errores
+        periodos_comunes = set(df_anterior_periodo[columna_temporal].dropna().unique()) & set(
+            df_nuevo[columna_temporal].dropna().unique()
+        )
+
+    if periodos_comunes:
+
+        # 2. Conteo de filas por temporalidad
+        try:
+            _validar_conteo_filas(
+                df_anterior_periodo,
+                df_nuevo,
+                columna_temporal,
+                periodos_comunes,
+                umbral_caida_filas,
             )
+        except ValueError as exc:
+            errores.append(str(exc))
 
-    # 2. Comprobar porcentaje de valores (celdas) distintos
-    columnas_comunes = [
-        col for col in df_anterior_periodo.columns
-        if col in df_nuevo.columns and col != TIMESTAMP
-    ]
-    n_comparables = min(n_anterior, n_nuevo)
-
-    if n_comparables > 0 and columnas_comunes:
-        base_ant = df_anterior_periodo.iloc[:n_comparables][columnas_comunes].reset_index(drop=True)
-        base_nvo = df_nuevo.iloc[:n_comparables][columnas_comunes].reset_index(drop=True)
-
-        # Tratar NaN/None iguales como coincidencia; cualquier otra diferencia cuenta como cambio
-        distintos = (base_ant != base_nvo) & ~(base_ant.isna() & base_nvo.isna())
-        total_celdas = distintos.size
-        n_distintos = int(distintos.to_numpy().sum())
-
-        proporcion_distintos = n_distintos / total_celdas
-        if proporcion_distintos > umbral_valores_distintos:
-            raise ValueError(
-                f"Actualización cancelada: el porcentaje de valores distintos es del "
-                f"{proporcion_distintos:.1%} ({n_distintos}/{total_celdas} celdas), "
-                f"superando el límite permitido del {umbral_valores_distintos:.0%}."
+        # 3. Diferencia de valores (orden determinista por columnas)
+        try:
+            _validar_diferencias_contenido(
+                df_anterior_periodo,
+                df_nuevo,
+                columna_temporal,
+                periodos_comunes,
+                umbral_valores_distintos,
+                columnas_excluir=columnas_excluir,
             )
+        except ValueError as exc:
+            errores.append(str(exc))
+
+    if errores:
+        raise ValidacionHistoricoError(
+            "Falló la validación de cambios históricos:\n- " + "\n- ".join(errores)
+        )
 
         
 def actualizar_historico(
     context: dg.AssetExecutionContext,
     dataset_nuevo: Path,
+    fechas_actualizacion: FechasDataset,
     columna_temporal: str = ANYO,
     frecuencia: str = "Y",
 ) -> pd.DataFrame:
     """
-    Actualiza un dataset histórico sustituyendo los periodos
+    Intenta actualizar un dataset histórico sustituyendo los periodos
     completos comprendidos en el intervalo de actualización (siempre que pase la validación).
 
-    Si no se encuentra el histórico, se crea con los nuevos datos y se manda un warning.
-
     Añade la columna TIMESTAMP.
+
+    - Si hay periodos completos y existe histórico, se sustituyen.
+    - Si hay periodos completos y no existe histórico, se inicializa (y loggea un warning).
+    - Si no hay periodos completos y existe histórico, se conserva sin modificar (y loggea un warning).
+    - Si no hay periodos completos ni histórico, se lanza un error.
     """
-    # Cargar datos nuevos
-    df_nuevo = tsv_a_pandas_df(dataset_nuevo)
+    # Obtener intervalo de actualización ----------
 
-    # Añadir timestamp
-    df_nuevo[TIMESTAMP] = timestamp_YYYYMMDD_hhmmss()
+    intervalo = (fechas_actualizacion.inicio, fechas_actualizacion.fin)
 
-    # Obtener intervalo de actualización
     if frecuencia == "Y":
-        periodo_inicio, periodo_fin = obtener_intervalo_anual(
-            FECHA_INICIO_ACTUALIZACION,
-            FECHA_FIN_ACTUALIZACION
-        )
+        periodo_inicio, periodo_fin = obtener_intervalo_anual(*intervalo)
 
     # TODO: añadir frecuencias según sean necesarias para 
         # datasets con otro tipo de temporalidad
@@ -335,34 +473,93 @@ def actualizar_historico(
         raise NotImplementedError(f"Frecuencia todavía no implementada: {frecuencia}")
 
     hay_periodos_completos = periodo_inicio <= periodo_fin
+
+    periodos_actualizados = (
+        list(range(periodo_inicio, periodo_fin + 1))
+        if hay_periodos_completos and frecuencia == "Y"
+        else []
+    )
+
     if not hay_periodos_completos:
         context.log.warning(
-            f"El intervalo [{FECHA_INICIO_ACTUALIZACION}, {FECHA_FIN_ACTUALIZACION}] "
-            "no contiene ningún año completo; no se eliminarán años del histórico."
+            f"El intervalo [{intervalo}] "
+            "no contiene ningún año completo; no se actualiza (ni crea) el histórico."
         )
 
+    if hay_periodos_completos:
+        # Cargar datos nuevos ----------
+
+        df_nuevo = tsv_a_pandas_df(dataset_nuevo)
+
+        # Añadir timestamp
+        df_nuevo[TIMESTAMP] = timestamp_YYYYMMDD_hhmmss()
+
+        # Filtrar datos nuevos
+        mascara_periodo = df_nuevo[columna_temporal].between(periodo_inicio, periodo_fin)
+        df_nuevo_periodo = df_nuevo[mascara_periodo]
+
+        # Loggear warning si el dataset nuevo no venía correctamente filtrado
+        if (~mascara_periodo).any():
+            context.log.warning(
+                "El nuevo DataFrame a añadir al histórico tenía datos fuera del periodo de actualización. "
+                f"Se han eliminado {int((~mascara_periodo).sum())} filas extra."
+            )
+
     try:
-        # Recuperar histórico
-        df_anterior = tsv_a_pandas_df(buscar_version_mas_reciente(context))
+        # Recuperar histórico ----------
 
-        if hay_periodos_completos:
-            mascara_periodo = df_anterior[columna_temporal].between(periodo_inicio, periodo_fin)
-            df_anterior_periodo = df_anterior[mascara_periodo]
+        ruta_anterior = buscar_version_mas_reciente(context)
+        df_anterior = tsv_a_pandas_df(ruta_anterior)
 
-            _validar_cambios_historicos(df_anterior_periodo, df_nuevo)
+        if not hay_periodos_completos:
+            context.add_output_metadata(
+                {
+                    "periodos_actualizados": periodos_actualizados,
+                    "historico_recien_generado": False,
+                    "version_historico_anterior": str(ruta_anterior),
+                }
+            )
+            return df_anterior
 
-            # Eliminar del histórico periodos que se van a actualizar
-            df_anterior = df_anterior[~mascara_periodo]
-            # TODO: esto será más complicado si la columna de la temporalidad no son enteros
+        mascara_periodo = df_anterior[columna_temporal].between(periodo_inicio, periodo_fin)
+        df_anterior_periodo = df_anterior[mascara_periodo]
+
+        _validar_cambios_historicos(df_anterior_periodo, df_nuevo_periodo, columna_temporal) # type: ignore
+
+        # Eliminar del histórico periodos que se van a actualizar
+        df_anterior = df_anterior[~mascara_periodo]
+        # TODO: esto será más complicado si la columna de la temporalidad no son enteros
 
         # Incorporar nuevos datos
-        df = pd.concat([df_anterior, df_nuevo], ignore_index=True)
+        df = pd.concat([df_anterior, df_nuevo_periodo], ignore_index=True) # type: ignore
+
+        context.add_output_metadata(
+            {
+                "periodos_actualizados": periodos_actualizados,
+                "historico_recien_generado": False,
+                "version_historico_anterior": str(ruta_anterior),
+            }
+        )
 
     except VersionAntiguaNoEncontradaError:
+        if not hay_periodos_completos:
+            raise ValueError(
+                "No hay periodos completos ni versión anterior del histórico. "
+                "No se puede materializar este histórico."
+            )
+
         context.log.warning(
             "No se ha encontrado una versión histórica del dataset. "
             "Se inicializará el histórico utilizando únicamente los nuevos datos."
         )
-        df = df_nuevo
+        df = df_nuevo_periodo # type: ignore
+
+        context.add_output_metadata(
+            {
+                "periodos_actualizados": periodos_actualizados,
+                "historico_recien_generado": True,
+                "version_historico_anterior": None,
+            }
+        )
 
     return df

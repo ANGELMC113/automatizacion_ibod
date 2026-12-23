@@ -4,20 +4,16 @@
 
 # Dependencias _________________________________________________________________________________________________
 
-import calendar
 import dagster as dg
 import pandas as pd
-import re
-
-from dataclasses import dataclass, field
-from datetime import date
-from typing import Generator, Optional
 
 from dagster_ibod.asset_imports import *
 from .utils_doc import query_dades_obertes
 
 
 # Descarga automática __________________________________________________________________________________________
+
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
 
 CODIGO_DATASET = "q2sg-894k"
 
@@ -32,22 +28,18 @@ SPECS_COLUMNAS_NECESARIAS: list[SimpleColumnSpec] = [
 ]
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_5_d_2_1",
-        "idioma": "cat",
-    },
-)
-def descargar_registro_tel(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_5_d_2_1__descargar_registro_tel__cat(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Descarga del registro de llamadas a la línea de atención contra la VM (900 900 120).
     """    
     try:
         # Descargar años en el intervalo
+        anyo_inicio_act, anyo_fin_act = obtener_intervalo_anual(*FECHAS_ACTUALIZACION)
+
         query = f"""
             SELECT *
-            WHERE Any BETWEEN {int(ANYO_INICIO_ACTUALIZACION)} AND {int(ANYO_FIN_ACTUALIZACION)}
+            WHERE Any BETWEEN {int(anyo_inicio_act)} AND {int(anyo_fin_act)}
             LIMIT 10000000
             """
 
@@ -73,17 +65,11 @@ MAPA_COMARCA_SIAD_A_TERRITORIAL: dict[str, str] = {
     "Val d'Aran": "Aran",
 }
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_5_d_2_2",
-        "idioma": "cat",
-    },
-)
-def registro_tel_cruzado(
+@dg.asset
+def f_5_d_2_2__registro_tel_cruzado__cat(
     context: dg.AssetExecutionContext,
-    descargar_registro_tel,
-    prov_ambi_coma_muni
+    f_5_d_2_1__descargar_registro_tel__cat,
+    f_6_d_2_1__prov_ambi_coma_muni__cat
 ) -> dg.Output:
     """
     Cruce del registro de llamadas con el dataset de comarcas, ámbitos y provincias.
@@ -91,8 +77,8 @@ def registro_tel_cruzado(
     Nota: se ignoran los municipios y las provincias fuera de Cataluña.
     """    
     # Cargar datos
-    df = tsv_a_pandas_df(descargar_registro_tel)
-    df_territorial = tsv_a_pandas_df(prov_ambi_coma_muni)
+    df = tsv_a_pandas_df(f_5_d_2_1__descargar_registro_tel__cat)
+    df_territorial = tsv_a_pandas_df(f_6_d_2_1__prov_ambi_coma_muni__cat)
 
     # Normalizar COMARCA en df antes del cruce
     df[COMARCA] = df[COMARCA].replace(MAPA_COMARCA_SIAD_A_TERRITORIAL)
@@ -149,22 +135,16 @@ def registro_tel_cruzado(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_5_h_2",
-        "idioma": "cat",
-    },
-)
-def registro_tel_historico(
+@dg.asset(tags={"historico": ""})
+def f_5_h_2__registro_tel_historico__cat(
     context: dg.AssetExecutionContext,
-    registro_tel_cruzado,
+    f_5_d_2_2__registro_tel_cruzado__cat,
 ) -> dg.Output:
     """
     Actualizar dataset histórico del registro de llamadas a la línea de atención contra la VM (900 900 120).
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, registro_tel_cruzado)
+    df = actualizar_historico(context, f_5_d_2_2__registro_tel_cruzado__cat, FECHAS_ACTUALIZACION)
 
     # Ordenar
     df = df.sort_values([ANYO_CAT, *COLUMNAS_NECESARIAS])

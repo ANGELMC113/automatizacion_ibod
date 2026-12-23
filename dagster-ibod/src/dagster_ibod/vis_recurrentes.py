@@ -1,4 +1,4 @@
-# vis_territoriales.py
+# vis_recurrentes.py
 """Funciones para acelerar el cálculo de visualizaciones recurrentes y territoriales."""
 
 import pandas as pd
@@ -13,9 +13,8 @@ from dagster_ibod.columns import *
 
 ModoPoblacion = Literal["mujeres", "menores"]
 
-# Callable simple: recibe el DataFrame agregado por ANYO de un territorio
-# y devuelve la pd.Series ya calculada y formateada.
-TransformSerieFn = Callable[[pd.DataFrame], pd.Series]
+FuncionSerie = Callable[[pd.DataFrame], pd.Series]
+"""Función que convierte un pd.DataFrame en una pd.Series."""
 
 COL_TERRITORIO_POR_NIVEL: dict[ModoTerritorio, str] = {
     "CCAA": CCAA,
@@ -28,6 +27,16 @@ COL_CODIGO_TERRITORIO_POR_NIVEL: dict[ModoTerritorio, str] = {
     "PROV": COD_PROV,
     "PJUD": COD_PJUD,
 }
+
+COD_POR_COL_TERRITORIAL: dict[str, str] = {
+    CCAA: COD_CCAA,
+    CCAA_CAT: COD_CCAA,
+    PROV: COD_PROV,
+    PROV_CAT: COD_PROV,
+    MUNI: COD_MUNI,
+    MUNI_CAT: COD_MUNI,
+}
+"""Mapea columnas de nombres de territorios a columnas de códigos de territorios."""
 
 
 # Auxiliar _____________________________________________________________________________________________________
@@ -127,7 +136,7 @@ def agregar_por_grupos_territoriales(
     return series_por_grupo
 
 
-def _serie_suma_columnas(columnas_valor: Sequence[str]) -> TransformSerieFn:
+def _serie_suma_columnas(columnas_valor: Sequence[str]) -> FuncionSerie:
     """
     Función por defecto: suma los valores de las columnas_valor.
     """
@@ -142,58 +151,51 @@ def _serie_suma_columnas(columnas_valor: Sequence[str]) -> TransformSerieFn:
     return _fn
 
 
-# Bar charts de cálculos territoriales _________________________________________________________________________
-"""Visualización territorial:
+# Subset recurrente 1: Series Anuales Territoriales ____________________________________________________________
 
-El subconjunto de los datos consiste en el proceso siguiente:
-
-1. Escoger una secuencia de territorios (pueden ser diferentes niveles de la jerarquía).
-
-2. Escoger un cálculo que mapee, año a año, varios valores de columnas determinadas en uno solo,
-    aplicable por tanto a varias columnas dando una sola columna como resultado
-    (ejemplo: órdenes de protección por habitante, año a año)
-
-3. Para cada territorio, agrupar primero y hacer el cálculo después, año a año.
-
-4. El resultado es una tabla en la que:
-    - Cada columna se corresponde con un territorio
-    - Cada fila se corresponde con un año
-    - Cada valor es ese cálculo para ese año en ese territorio
-
-A nivel gráfico, consiste en un bar chart agrupado o grid de bar charts, en el que:
-    - El eje X corresponde al tiempo.
-    - El eje Y corresponde al valor.
-    - El territorio se corresponde con cada barra en un grupo
-        o con uno de los charts que compone el grid.
-
-    - Nota: se podrían emplear otros formatos gráficos sin cambiar el subconjunto.
-"""
-def construir_tabla_por_territorios(
-    df_historico: pd.DataFrame,
+def series_anuales_territoriales(
+    df: pd.DataFrame,
     grupos: Sequence[GrupoTerritorio] | GrupoTerritorio,
     columnas_valor: Sequence[str] | str,
-    fn_serie: Optional[TransformSerieFn] = None,
+    columnas_categorias: Optional[Sequence[str] | str] = None,
+    funcion_serie_anual: Optional[FuncionSerie] = None,
     anyo_inicio: int | None = None,
 ) -> pd.DataFrame:
     """
-    Agrega cada `GrupoTerritorio` por ANYO, aplica `fn_serie` a cada DataFrame
-    territorial para obtener su serie y las une por ANYO.
+    Para cada `GrupoTerritorio`:
+    
+    1. Agrega (sumando) `columnas_valor` por `ANYO` y `columnas_categorias`. 
+    
+    2. Aplica `funcion_serie_anual`, que da como resultado una serie anual para ese territorio.
 
-    Si no se pasa `fn_serie`, se usa la suma de las columnas_valor.
+    Luego, une las series anuales en un DataFrame.
+
+    - Si no se pasa `funcion_serie_anual`, se usa la suma de las `columnas_valor` como función.
+
+    - Si se pasa `anyo_inicio`, se filtran los datos para empezar a contar a partir de ese `ANYO`.
     """
     if isinstance(columnas_valor, str):
         columnas_valor = [columnas_valor]
+    if isinstance(columnas_categorias, str):
+        columnas_categorias = [columnas_categorias]
     if isinstance(grupos, GrupoTerritorio):
         grupos = [grupos]
 
-    aplicar_serie: TransformSerieFn = (_serie_suma_columnas(columnas_valor) if fn_serie is None else fn_serie)
-
-    agregados = agregar_por_grupos_territoriales(
-        df=df_historico,
-        grupos=grupos,
-        columnas_valor=columnas_valor,
-        anyo_inicio=anyo_inicio,
+    aplicar_serie: FuncionSerie = (
+        _serie_suma_columnas(columnas_valor) if funcion_serie_anual is None
+        else funcion_serie_anual
     )
+
+    kwargs = {
+        "df": df,
+        "grupos": grupos,
+        "columnas_valor": columnas_valor,
+        "anyo_inicio": anyo_inicio,
+    }
+    if columnas_categorias is not None:
+        kwargs["columnas_categorias"] = columnas_categorias
+
+    agregados = agregar_por_grupos_territoriales(**kwargs)
 
     tabla: pd.DataFrame | None = None
     for grupo in grupos:
@@ -211,27 +213,11 @@ def construir_tabla_por_territorios(
     return tabla.sort_index().reset_index()
 
 
-# Bar charts de unpivot de categoría ___________________________________________________________________________
-"""Visualización territorial:
+# Subset recurrente 2: Pivotaje Anual Territorial ______________________________________________________________
 
-El subconjunto de los datos consiste en el proceso siguiente:
-
-1. Escoger una secuencia de territorios (pueden ser diferentes niveles de la jerarquía).
-
-2. Escoger un cálculo que mapee, año a año, una pareja de columnas categórica + numérica,
-    que haga el unpivot devolviendo tantas columnas como categorías.
-
-3. Para cada territorio, agrupar primero, hacer el unpivot después.
-
-4. El resultado es una tabla en la que:
-    - Hay una columna para los años, una para los territorios y el resto son una por categoría.
-    - Cada fila se corresponde con un año y territorio.
-    - Cada valor es el valor numérico inicial para esa categoría, año y territorio.
-"""
-
-def construir_tabla_categorias_por_territorios(
-    df_historico: pd.DataFrame,
-    grupos: Sequence[GrupoTerritorio],
+def pivotaje_anual_territorial(
+    df: pd.DataFrame,
+    grupos: Sequence[GrupoTerritorio] | GrupoTerritorio,
     columna_categoria: str,
     columna_valor: str,
     categorias: Sequence[str] | None = None,
@@ -239,12 +225,26 @@ def construir_tabla_categorias_por_territorios(
     filtros_fila: dict[str, Sequence[object]] | None = None,
 ) -> pd.DataFrame:
     """
-    Agrega `columna_valor` por `ANYO` y `columna_categoria` para cada `GrupoTerritorio`
-    usando `agregar_por_grupos_territoriales`, pivota las categorías a columnas y
-    concatena verticalmente todos los territorios.
+    Para cada `GrupoTerritorio`:
+        
+    1. Agrega (sumando) `columna_valor` por `ANYO` y `columna_categoria`. 
+    
+    2. Pivota las columnas a categorías usando los valores de `columna_valor`,
+        lo que da como resultado un dataset para ese territorio.
+
+    Luego, concatena verticalmente los territorios en un DataFrame.
+
+    - Si se pasa `anyo_inicio`, se filtran los datos para empezar a contar a partir de ese `ANYO`.
+
+    - Si se pasan `categorias`, solamente coge estas categorías (eliminando el resto).
+
+    - Si se pasan `filtros_fila`, se emplean para eliminar algunas filas.
     """
+    if isinstance(grupos, GrupoTerritorio):
+        grupos = [grupos]
+
     agregados = agregar_por_grupos_territoriales(
-        df=df_historico,
+        df=df,
         grupos=grupos,
         columnas_valor=[columna_valor],
         anyo_inicio=anyo_inicio,
@@ -293,3 +293,108 @@ def construir_tabla_categorias_por_territorios(
         return pd.DataFrame(columns=[ANYO, TERRITORIO, *lista_categorias])
 
     return pd.concat(tablas_territorios, ignore_index=True)
+
+
+# Subset recurrente 3: Tasa Territorial ________________________________________________________________________
+
+def _evaluar_funcion(
+    agregado: pd.DataFrame,
+    funcion_serie: FuncionSerie,
+) -> pd.Series:
+    """Comprueba que funcion_serie(agregado) devuelve una pd.Series con la longitud correcta de filas.
+    Devuelve la serie resultante."""
+    resultado = funcion_serie(agregado)
+
+    if not isinstance(resultado, pd.Series):
+        raise TypeError(
+            f"funcion_serie debe devolver pd.Series, pero se ha recibido {type(resultado).__name__}."
+        )
+
+    if len(resultado) != len(agregado) or not resultado.index.equals(agregado.index):
+        raise ValueError(
+            "El índice o la longitud de la Serie devuelta por funcion_serie "
+            "no coincide con el DataFrame agregado."
+        )
+
+    return resultado
+
+
+def tasa_categorica(
+    df: pd.DataFrame,
+    columna_principal: str,
+    columnas_valor: Sequence[str] | str,
+    anyo_inicio: Optional[int] = None,
+    anyo_fin: Optional[int] = None,
+    funcion_serie: Optional[FuncionSerie] = None,
+    df_geometrias: Optional[pd.DataFrame] = None,
+) -> pd.DataFrame:
+    """
+    Para cierta variable categórica `columna_principal`:
+
+    1. Si se pasan `anyo_inicio` y/o `anyo_fin`, filtra los valores de `ANYO` al intervalo deseado.
+    
+    2. Agrega (sumando) `columnas_valor` por categoría de `columna_principal`.
+    
+    3. Aplica `funcion_serie`, que da como resultado un valor por categoría.
+
+    4. Si se pasa `df_geometrias` y `columna_principal` es un código territorial (COD_CCAA, COD_PROV, COD_MUNI),
+        añade la columna `GEOMETRY` con las geometrías de los territorios.
+
+    - Si no se pasa `funcion_serie`, se usa la suma de las `columnas_valor` como función.
+    """
+    if isinstance(columnas_valor, str):
+        columnas_valor = [columnas_valor]
+
+    aplicar_serie: FuncionSerie = (
+        _serie_suma_columnas(columnas_valor) if funcion_serie is None
+        else funcion_serie
+    )
+
+    # 1. Filtrar valores de ANYO
+    mascara = pd.Series(True, index=df.index)
+    if anyo_inicio is not None:
+        mascara &= df[ANYO] >= int(anyo_inicio)
+    if anyo_fin is not None:
+        mascara &= df[ANYO] <= int(anyo_fin)
+    df_work = df[mascara].copy()
+
+    # Asegurar que las columnas_valor son numéricas para la suma
+    for col in columnas_valor:
+        df_work[col] = pd.to_numeric(df_work[col], errors="coerce").fillna(0)
+
+    # Resolver código territorial antes de agrupar si se van a añadir geometrías
+    col_cod: str | None = None
+    if df_geometrias is not None:
+        if columna_principal not in COD_POR_COL_TERRITORIAL:
+            raise ValueError(
+                f"Se ha pasado df_geometrias, pero columna_principal={columna_principal!r} "
+                f"no es territorial. Esperadas: {tuple(COD_POR_COL_TERRITORIAL)}"
+            )
+        col_cod = COD_POR_COL_TERRITORIAL[columna_principal]
+        for nombre, tabla in (("df", df_work), ("df_geometrias", df_geometrias)):
+            if col_cod not in tabla.columns:
+                raise ValueError(
+                    f"Falta la columna de código {col_cod!r} en {nombre} para unir geometrías."
+                )
+
+    # 2. Agrupar
+    # Si encontramos col_cod, agregamos por col_terr y col_cod
+    claves_grupo = [columna_principal] + ([col_cod] if col_cod is not None else [])
+    agregado = (
+        df_work.groupby(claves_grupo, as_index=True, dropna=False)[list(columnas_valor)]
+        .sum()
+        .sort_index()
+    )
+    # Si está en modo_territorial, 
+
+    # 3. Aplicar función
+    serie_calculo = _evaluar_funcion(agregado, aplicar_serie)
+    resultado = agregado.reset_index()
+    resultado[CALCULO] = serie_calculo.to_numpy()
+
+    # 4. Añadir geometrías por código
+    if df_geometrias is not None and col_cod is not None:
+        geom = df_geometrias[[col_cod, GEOMETRY]].drop_duplicates(subset=[col_cod])
+        resultado = resultado.merge(geom, on=col_cod, how="left")
+
+    return resultado

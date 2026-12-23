@@ -4,7 +4,6 @@
 # Dependencias _________________________________________________________________________________________________
 
 import dagster as dg
-import duckdb
 import numpy as np
 import pandas as pd
 
@@ -20,6 +19,8 @@ from .utils_pdvg import (
 
 # Descarga manual ______________________________________________________________________________________________
 
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
+
 PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_1_4-ordenes_raw.csv"
 
 COLUMNAS_NECESARIAS = [CCAA, PROV, PJUD, ANYO, INCOADAS_RESUELTAS, ORDENES]
@@ -29,80 +30,62 @@ SPECS_COLUMNAS_NECESARIAS: list[SimpleColumnSpec] = [
 ]
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_d_4_1",
-        "idioma": "esp",
-    },
-)
-def dataset_ordenes_clean(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_1_d_4_1__ordenes_clean__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Lectura y limpieza del dataset de órdenes de protección.
     Si falla, hay un problema imprevisto con el nuevo dataset.
     """    
     # Proceso de carga y limpieza común para el portal
-    df = leer_csv_pdvg(PATH_DATASET, SPECS_COLUMNAS_NECESARIAS)
+    df = leer_csv_pdvg(PATH_DATASET, SPECS_COLUMNAS_NECESARIAS, FECHAS_ACTUALIZACION)
 
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_d_4_2",
-        "idioma": "esp",
-    },
-)
-def dataset_ordenes_cruzado(
+@dg.asset
+def f_1_d_4_2__ordenes_cruzado__esp(
     context: dg.AssetExecutionContext,
-    dataset_ordenes_clean,
-    ccaa_prov_pjud
+    f_1_d_4_1__ordenes_clean__esp,
+    f_5_d_7_2__ccaa_prov_pjud__esp
 ) -> dg.Output:
     """
     Normalización del dataset de órdenes, cruzándolo con el del IGN + Dades Obertes Catalunya.
     """
     # Cargar datos
-    df = tsv_a_pandas_df(dataset_ordenes_clean)
-    df_regional = tsv_a_pandas_df(ccaa_prov_pjud)
+    df = tsv_a_pandas_df(f_1_d_4_1__ordenes_clean__esp)
+    df_regional = tsv_a_pandas_df(f_5_d_7_2__ccaa_prov_pjud__esp)
 
     # Cruzar regiones
     df = cruzar_regiones(context, df, df_regional)
 
-    return exportar_pandas_df(context, df)
-
-
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_h_4",
-        "idioma": "esp",
-
-        "historico": "",
-    },
-)
-def dataset_ordenes_historico(
-    context: dg.AssetExecutionContext,
-    dataset_ordenes_cruzado,
-    ccaa_prov_pjud
-) -> dg.Output:
-    """
-    Actualizar dataset histórico de órdenes.
-    """
-    # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, dataset_ordenes_cruzado)
-
     # Sustituir NaNs por ceros
     df = rellenar_nans(
         df,
-        tsv_a_pandas_df(ccaa_prov_pjud),
+        tsv_a_pandas_df(f_5_d_7_2__ccaa_prov_pjud__esp),
         niveles_territoriales=["CCAA", "PROV", "PJUD"],
         indicadores=[ORDENES],
         otras_variables=[INCOADAS_RESUELTAS]
     )
 
-    # Ordenar
-    df = df.sort_values([CCAA, PROV, PJUD, ANYO, INCOADAS_RESUELTAS]).reset_index(drop=True)
+    # Ordenar filas
+    df = df.sort_values(COLUMNAS_NECESARIAS).reset_index(drop=True)
+
+    return exportar_pandas_df(context, df)
+
+
+@dg.asset(tags={"historico": ""})
+def f_1_h_4__ordenes_historico__esp(
+    context: dg.AssetExecutionContext,
+    f_1_d_4_2__ordenes_cruzado__esp
+) -> dg.Output:
+    """
+    Actualizar dataset histórico de órdenes.
+    """
+    # Añadir nuevos datos al histrórico
+    df = actualizar_historico(context, f_1_d_4_2__ordenes_cruzado__esp, FECHAS_ACTUALIZACION)
+
+    # Ordenar filas
+    df = df.sort_values(COLUMNAS_NECESARIAS).reset_index(drop=True)
 
     return exportar_pandas_df(context, df)
 
@@ -135,36 +118,28 @@ def serie_pct_adoptadas_sobre_resueltas(df: pd.DataFrame) -> pd.Series:
 
 
 def _construir_tabla_ordenes_anual(
-    dataset_ordenes_historico: Path,
+    ordenes_historico: Path,
     grupos: Sequence[GrupoTerritorio],
     anyo_inicio: int | None = None,
 ) -> pd.DataFrame:
     """
     Mini wrapper para visualizaciones anuales de órdenes de protección:
-    carga `dataset_ordenes_historico`, calcula las métricas auxiliares de
+    carga `ordenes_historico`, calcula las métricas auxiliares de
     resoluciones y construye la tabla por territorios unida por año.
     """
-    df_prep = _preparar_metricas_resoluciones(tsv_a_pandas_df(dataset_ordenes_historico))
-    return construir_tabla_por_territorios(
-        df_historico=df_prep,
+    df_prep = _preparar_metricas_resoluciones(tsv_a_pandas_df(ordenes_historico))
+    return series_anuales_territoriales(
+        df=df_prep,
         grupos=grupos,
         columnas_valor=("_adoptadas", "_resueltas"),
-        fn_serie=serie_pct_adoptadas_sobre_resueltas,
+        funcion_serie_anual=serie_pct_adoptadas_sobre_resueltas,
         anyo_inicio=anyo_inicio
     )
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "v_2_3",
-        "idioma": "esp",
-
-        "espanya": "",
-    },
-)
-def ordenes_adoptadas_ccaa(
+@dg.asset(tags={"espanya": ""})
+def v_2_3__ordenes_adoptadas_ccaa__esp(
     context: dg.AssetExecutionContext,
-    dataset_ordenes_historico,
+    f_1_h_4__ordenes_historico__esp,
 ) -> dg.Output:
     """
     Porcentaje anual de órdenes 'Resueltas. Adoptadas' sobre el total de resueltas
@@ -177,7 +152,7 @@ def ordenes_adoptadas_ccaa(
     ]
 
     df = _construir_tabla_ordenes_anual(
-        dataset_ordenes_historico,
+        f_1_h_4__ordenes_historico__esp,
         grupos,
         anyo_inicio=ANYO_INICIO_ORDENES,
     )
@@ -185,18 +160,10 @@ def ordenes_adoptadas_ccaa(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "catalunya",
-        "codigo": "v_2_3",
-        "idioma": "cat",
-
-        "catalunya": "",
-    },
-)
-def ordres_concedides_cat_esp(
+@dg.asset(tags={"catalunya": ""})
+def v_2_3__ordres_concedides_cat_esp__cat(
     context: dg.AssetExecutionContext,
-    dataset_ordenes_historico,
+    f_1_h_4__ordenes_historico__esp,
 ) -> dg.Output:
     """
     Evolució anual del percentatge d'ordres 'Resueltas. Adoptadas' sobre el total
@@ -217,7 +184,7 @@ def ordres_concedides_cat_esp(
     ]
 
     df = _construir_tabla_ordenes_anual(
-        dataset_ordenes_historico,
+        f_1_h_4__ordenes_historico__esp,
         grupos,
         anyo_inicio=ANYO_INICIO_ORDENES,
     ).rename(columns=TRADUCTOR_ESP_CAT)
@@ -227,18 +194,10 @@ def ordres_concedides_cat_esp(
 
 ANYO_INICIO_CANARIAS = 2010
 
-@dg.asset(
-    tags={
-        "proyecto": "tenerife",
-        "codigo": "v_2_1",
-        "idioma": "esp",
-
-        "tenerife": "",
-    },
-)
-def ordenes_canarias(
+@dg.asset(tags={"tenerife": ""})
+def v_2_1__ordenes_canarias__esp(
     context: dg.AssetExecutionContext,
-    dataset_ordenes_historico,
+    f_1_h_4__ordenes_historico__esp,
 ) -> dg.Output:
     """
     Evolución anual del % de órdenes 'Resueltas. Adoptadas' sobre resueltas
@@ -246,7 +205,7 @@ def ordenes_canarias(
     """
     # Construir tabla anual con el wrapper específico de órdenes
     df = _construir_tabla_ordenes_anual(
-        dataset_ordenes_historico,
+        f_1_h_4__ordenes_historico__esp,
         GRUPOS_TENERIFE_ISLAS,
         anyo_inicio=ANYO_INICIO_CANARIAS,
     )
@@ -257,47 +216,28 @@ def ordenes_canarias(
 ANYO_INICIO_LLEIDA = 2009
 
 @dg.multi_asset(
-    #group_name="ordenes_concedidas_lleida_1",
     outs={
         "esp": dg.AssetOut(
-            key="ordenes_concedidas_lleida_1_esp",
-            tags={
-                "proyecto": "lleida",
-                "codigo": "v_3_1",
-                "idioma": "esp",
-
-                "lleida": "",
-            },
+            key="v_3_1__ordenes_concedidas_lleida_1__esp",
+            tags={"lleida": ""},
         ),
         "cat": dg.AssetOut(
-            key="ordenes_concedidas_lleida_1_cat",
-            tags={
-                "proyecto": "lleida",            
-                "codigo": "v_3_1",
-                "idioma": "cat",
-
-                "lleida": "",
-            },
+            key="v_3_1__ordenes_concedidas_lleida_1__cat",
+            tags={"lleida": ""},
         ),
     },
 )
-def ordenes_concedidas_lleida_1(
+def v_3_1__ordenes_concedidas_lleida_1(
     context: dg.AssetExecutionContext,
-    dataset_ordenes_historico,
+    f_1_h_4__ordenes_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Evolución anual del porcentaje de órdenes 'Resueltas. Adoptadas' sobre resueltas
     en Lleida provincia, Cataluña y España.
     """
-    grupos = [
-        GRUPO_LLEIDA_PROV,
-        GRUPO_CATALUNYA,
-        GRUPO_ESPANYA,
-    ]
-
     df = _construir_tabla_ordenes_anual(
-        dataset_ordenes_historico,
-        grupos,
+        f_1_h_4__ordenes_historico__esp,
+        GRUPOS_PROYECTO_LLEIDA,
         anyo_inicio=ANYO_INICIO_LLEIDA,
     )
 
@@ -308,33 +248,20 @@ def ordenes_concedidas_lleida_1(
 
 
 @dg.multi_asset(
-    # group_name="ordenes_concedidas_lleida_2",
     outs={
         "esp": dg.AssetOut(
-            key="ordenes_concedidas_lleida_2_esp",
-            tags={
-                "proyecto": "lleida",
-                "codigo": "v_3_2",
-                "idioma": "esp",
-
-                "lleida": "",
-            },
+            key="v_3_2__ordenes_concedidas_lleida_2__esp",
+            tags={"lleida": ""},
         ),
         "cat": dg.AssetOut(
-            key="ordenes_concedidas_lleida_2_cat",
-            tags={
-                "proyecto": "lleida",
-                "codigo": "v_3_2",
-                "idioma": "cat",
-
-                "lleida": "",
-            },
+            key="v_3_2__ordenes_concedidas_lleida_2__cat",
+            tags={"lleida": ""},
         ),
     },
 )
-def ordenes_concedidas_lleida_2(
+def v_3_2__ordenes_concedidas_lleida_2(
     context: dg.AssetExecutionContext,
-    dataset_ordenes_historico,
+    f_1_h_4__ordenes_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Evolución anual del porcentaje de órdenes 'Resueltas. Adoptadas' sobre resueltas
@@ -343,7 +270,7 @@ def ordenes_concedidas_lleida_2(
     grupos = [
         GRUPO_LLEIDA_PROV,
         *grupos_en_subnivel(
-            df=tsv_a_pandas_df(dataset_ordenes_historico),
+            df=tsv_a_pandas_df(f_1_h_4__ordenes_historico__esp),
             codigos_padre=COD_LLEIDA_PROV,
             nivel_padre="PROV",
             subnivel="PJUD"
@@ -351,7 +278,7 @@ def ordenes_concedidas_lleida_2(
     ]
 
     df = _construir_tabla_ordenes_anual(
-        dataset_ordenes_historico,
+        f_1_h_4__ordenes_historico__esp,
         grupos,
         anyo_inicio=ANYO_INICIO_LLEIDA,
     )
@@ -367,30 +294,18 @@ ANYO_INICIO_REUS = 2009
 @dg.multi_asset(
     outs={
         "esp": dg.AssetOut(
-            key="ordenes_concedidas_reus_esp",
-            tags={
-                "proyecto": "reus",
-                "codigo": "v_3",
-                "idioma": "esp",
-
-                "reus": "",
-            },
+            key="v_3__ordenes_concedidas_reus__esp",
+            tags={"reus": ""},
         ),
         "cat": dg.AssetOut(
-            key="ordenes_concedidas_reus_cat",
-            tags={
-                "proyecto": "reus",
-                "codigo": "v_3",
-                "idioma": "cat",
-
-                "reus": "",
-            },
+            key="v_3__ordenes_concedidas_reus__cat",
+            tags={"reus": ""},
         ),
     },
 )
-def ordenes_concedidas_reus(
+def v_3__ordenes_concedidas_reus(
     context: dg.AssetExecutionContext,
-    dataset_ordenes_historico,
+    f_1_h_4__ordenes_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Evolución anual del porcentaje de órdenes 'Resueltas. Adoptadas' sobre resueltas
@@ -402,24 +317,21 @@ def ordenes_concedidas_reus(
     ]
 
     df = _construir_tabla_ordenes_anual(
-        dataset_ordenes_historico,
+        f_1_h_4__ordenes_historico__esp,
         grupos,
         anyo_inicio=ANYO_INICIO_REUS,
     )
 
-    yield from exportar_varios_pandas_df(
-        context,
-        {
-            "esp": df,
-            "cat": df.rename(
-                columns={
-                    "Reus (partido judicial)": "Reus (partit judicial)",
-                    "Provincia de Tarragona": "Província de Tarragona",
-                    **TRADUCTOR_ESP_CAT,
-                }
-            )
-        },
-    )
+    yield from exportar_varios_pandas_df(context, {
+        "esp": df,
+        "cat": df.rename(
+            columns={
+                "Reus (partido judicial)": "Reus (partit judicial)",
+                "Provincia de Tarragona": "Província de Tarragona",
+                **TRADUCTOR_ESP_CAT,
+            }
+        )
+    })
 
 
 ANYO_INICIO_ORDENES_BAIX_BESOS = 2018
@@ -444,40 +356,23 @@ CATEGORIAS_RESOLUCIONES: list[str] = list(MAPA_RESOLUCIONES.keys())
 @dg.multi_asset(
     outs={
         "esp": dg.AssetOut(
-            key="resolucions_ordres_catalunya_baix_besos_esp",
-            tags={
-                "proyecto": "santa_coloma",
-                "codigo": "v_2_3_1",
-                "idioma": "esp",
-
-                "santa_coloma": "",
-            },
+            key="v_2_3_1__resolucions_ordres_catalunya_baix_besos__esp",
+            tags={"santa_coloma": ""},
         ),
         "cat": dg.AssetOut(
-            key="resolucions_ordres_catalunya_baix_besos_cat",
-            tags={
-                "proyecto": "santa_coloma",
-                "codigo": "v_2_3_1",
-                "idioma": "cat",
-
-                "santa_coloma": "",
-            },
+            key="v_2_3_1__resolucions_ordres_catalunya_baix_besos__cat",
+            tags={"santa_coloma": ""},
         ),
     },
 )
-def resolucions_ordres_catalunya_baix_besos(
+def v_2_3_1__resolucions_ordres_catalunya_baix_besos(
     context: dg.AssetExecutionContext,
-    dataset_ordenes_historico,
+    f_1_h_4__ordenes_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Evolució anual d'ordres adoptades, denegades i inadmeses per a Catalunya,
     Baix Besòs i Santa Coloma de Gramanet des de 2018.
     """
-    df = tsv_a_pandas_df(dataset_ordenes_historico)
-
-    # Filtrado previo de categorías antes de construir la tabla por territorios
-    df_filtrado = df[df[INCOADAS_RESUELTAS].isin(CATEGORIAS_RESOLUCIONES)]
-
     grupos = [
         GRUPO_CATALUNYA,
         GrupoTerritorio(
@@ -488,8 +383,8 @@ def resolucions_ordres_catalunya_baix_besos(
         GRUPO_SANTA_COLOMA_PJUD
     ]
 
-    df_esp = construir_tabla_categorias_por_territorios(
-        df_historico=df_filtrado,
+    df_esp = pivotaje_anual_territorial(
+        df=tsv_a_pandas_df(f_1_h_4__ordenes_historico__esp),
         grupos=grupos,
         columna_categoria=INCOADAS_RESUELTAS,
         columna_valor=ORDENES,
@@ -505,10 +400,7 @@ def resolucions_ordres_catalunya_baix_besos(
     # Traducir
     df_cat.rename(columns={v["esp"]: v["cat"] for v in MAPA_RESOLUCIONES.values()}, inplace=True)
     
-    yield from exportar_varios_pandas_df(
-        context,
-        {
-            "esp": df_esp,
-            "cat": df_cat,
-        },
-    )
+    yield from exportar_varios_pandas_df(context, {
+        "esp": df_esp,
+        "cat": df_cat,
+    })

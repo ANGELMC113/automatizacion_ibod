@@ -18,6 +18,8 @@ from .utils_pdvg import (
 
 # Descarga manual ______________________________________________________________________________________________
 
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
+
 PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_1_5-atenpro_raw.csv"
 
 COLUMNAS_NECESARIAS = [CCAA, PROV, ANYO, USUARIAS]
@@ -27,79 +29,61 @@ SPECS_COLUMNAS_NECESARIAS: list[SimpleColumnSpec] = [
 ]
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_d_5_1",
-        "idioma": "esp",
-    },
-)
-def atenpro_clean(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_1_d_5_1__atenpro_clean__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Lectura y limpieza del dataset de ATENPRO.
     Si falla, hay un problema imprevisto con el nuevo dataset.
     """    
     # Proceso de carga y limpieza común para el portal
-    df = leer_csv_pdvg(PATH_DATASET, SPECS_COLUMNAS_NECESARIAS)
+    df = leer_csv_pdvg(PATH_DATASET, SPECS_COLUMNAS_NECESARIAS, FECHAS_ACTUALIZACION)
 
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_d_5_2",
-        "idioma": "esp",
-    },
-)
-def f_1_d_5_2_atenpro_cruzado(
+@dg.asset
+def f_1_d_5_2__atenpro_cruzado__esp(
     context: dg.AssetExecutionContext,
-    atenpro_clean,
-    ccaa_prov_muni
+    f_1_d_5_1__atenpro_clean__esp,
+    f_11_d_1_4__ccaa_prov_muni__esp
 ) -> dg.Output:
     """
     Normalización del dataset de ATENPRO, cruzándolo con el del IGN.
     """
     # Cargar datos
-    df = tsv_a_pandas_df(atenpro_clean)
-    df_regional = tsv_a_pandas_df(ccaa_prov_muni)
+    df = tsv_a_pandas_df(f_1_d_5_1__atenpro_clean__esp)
+    df_regional = tsv_a_pandas_df(f_11_d_1_4__ccaa_prov_muni__esp)
 
     # Cruzar regiones
     df = cruzar_regiones(context, df, df_regional)
 
+    # Sustituir NaNs por ceros
+    df = rellenar_nans(
+        df,
+        tsv_a_pandas_df(f_11_d_1_4__ccaa_prov_muni__esp),
+        niveles_territoriales=["CCAA", "PROV"],
+        indicadores=[USUARIAS]
+    )
+
+    # Ordenar filas
+    df = df.sort_values(COLUMNAS_NECESARIAS).reset_index(drop=True)
+
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_h_5",
-        "idioma": "esp",
-
-        "historico": ""
-    },
-)
-def atenpro_historico(
+@dg.asset(tags={"historico": ""})
+def f_1_h_5__atenpro_historico__esp(
     context: dg.AssetExecutionContext,
-    f_1_d_5_2_atenpro_cruzado,
-    ccaa_prov_muni
+    f_1_d_5_2__atenpro_cruzado__esp
 ) -> dg.Output:
     """
     Actualizar dataset histórico de ATENPRO.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, f_1_d_5_2_atenpro_cruzado)
+    df = actualizar_historico(context, f_1_d_5_2__atenpro_cruzado__esp, FECHAS_ACTUALIZACION)
 
-    # Sustituir NaNs por ceros
-    df = rellenar_nans(
-        df,
-        tsv_a_pandas_df(ccaa_prov_muni),
-        niveles_territoriales=["CCAA", "PROV"],
-        indicadores=[USUARIAS]
-    )
-
-    # Ordenar
-    df = df.sort_values([CCAA, PROV, ANYO]).reset_index(drop=True)
+    # Ordenar filas
+    df = df.sort_values(COLUMNAS_NECESARIAS).reset_index(drop=True)
 
     return exportar_pandas_df(context, df)
 
@@ -108,20 +92,12 @@ def atenpro_historico(
 
 ANYO_INICIO_MAPA = 2008
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "v_1_4_3",
-        "idioma": "esp",
-
-        "espanya": "",
-    },
-)
-def usuarias_atenpro_millon_mujeres_prov(
+@dg.asset(tags={"espanya": ""})
+def v_1_4_3__usuarias_atenpro_millon_mujeres_prov__esp(
     context: dg.AssetExecutionContext,
-    atenpro_historico,
-    poblacion_ine_historico,
-    geometrias_ccaa
+    f_1_h_5__atenpro_historico__esp,
+    f_4_h_2__poblacion_ine_historico__esp,
+    f_11_d_1_1__geometrias_ccaa__esp
 ) -> dg.Output:
     """
     Tasa de usuarias activas de ATENPRO por millón de mujeres por CCAA.
@@ -130,9 +106,9 @@ def usuarias_atenpro_millon_mujeres_prov(
     df = construir_acumulado_tasa_territorial(
         context=context,
 
-        df_indicador=tsv_a_pandas_df(atenpro_historico),
-        df_poblacion=tsv_a_pandas_df(poblacion_ine_historico),
-        df_geometrias=tsv_a_pandas_df(geometrias_ccaa),
+        df_indicador=tsv_a_pandas_df(f_1_h_5__atenpro_historico__esp),
+        df_poblacion=tsv_a_pandas_df(f_4_h_2__poblacion_ine_historico__esp),
+        df_geometrias=tsv_a_pandas_df(f_11_d_1_1__geometrias_ccaa__esp),
 
         col_indicador=USUARIAS,
 
@@ -154,24 +130,16 @@ def usuarias_atenpro_millon_mujeres_prov(
 
 ANYO_INICIO_LINECHART = 2010
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "v_1_3",
-        "idioma": "esp",
-
-        "espanya": "",
-    },
-)
-def atenpro_esp_linechart(
+@dg.asset(tags={"espanya": ""})
+def v_1_3__atenpro_esp_linechart__esp(
     context: dg.AssetExecutionContext,
-    atenpro_historico,
+    f_1_h_5__atenpro_historico__esp,
 ) -> dg.Output:
     """
     Usuarias de ATENPRO anuales desde 2010 en España.
     """
-    df = construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(atenpro_historico),
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_5__atenpro_historico__esp),
         grupos=[GRUPO_ESPANYA],
         columnas_valor=(USUARIAS),
         anyo_inicio=ANYO_INICIO_LINECHART
@@ -184,25 +152,17 @@ def atenpro_esp_linechart(
 
 ANYO_INICIO_CANARIAS = 2010
 
-@dg.asset(
-    tags={
-        "proyecto": "tenerife",
-        "codigo": "v_1_7",
-        "idioma": "esp",
-
-        "tenerife": "",
-    },
-)
-def atenpro_canarias(
+@dg.asset(tags={"tenerife": ""})
+def v_1_7__atenpro_canarias__esp(
     context: dg.AssetExecutionContext,
-    atenpro_historico,
+    f_1_h_5__atenpro_historico__esp,
 ) -> dg.Output:
     """
     Usuarias de ATENPRO anuales desde 2010 en Las Palmas, Santa Cruz de Tenerife, Canarias y España.
     No podemos desagregar por islas porque los datos no bajan de provincia.
     """
-    df = construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(atenpro_historico),
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_5__atenpro_historico__esp),
         grupos=GRUPOS_TENERIFE_PROVINCIAS,
         columnas_valor=(USUARIAS),
         anyo_inicio=ANYO_INICIO_CANARIAS
@@ -214,33 +174,20 @@ def atenpro_canarias(
 ANYO_INICIO_ICD = 2005
 
 @dg.multi_asset(
-    #group_name="atenpro_icd",
     outs={
         "esp": dg.AssetOut(
-            key="atenpro_icd_esp",
-            tags={
-                "proyecto": "icd",
-                "codigo": "v_7",
-                "idioma": "esp",
-
-                "icd": "",
-            },
+            key="v_7__atenpro_icd__esp",
+            tags={"icd": ""},
         ),
         "cat": dg.AssetOut(
-            key="atenpro_icd_cat",
-            tags={
-                "proyecto": "icd",
-                "codigo": "v_7",
-                "idioma": "cat",
-
-                "icd": "",
-            },
+            key="v_7__atenpro_icd__cat",
+            tags={"icd": ""},
         ),
     },
 )
-def atenpro_icd(
+def v_7__atenpro_icd(
     context: dg.AssetExecutionContext,
-    atenpro_historico,
+    f_1_h_5__atenpro_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Usuarias de ATENPRO anuales desde 2005 en Cataluña y provincias.
@@ -250,8 +197,8 @@ def atenpro_icd(
         *GRUPOS_CATALUNYA_PROVS
     ]
 
-    df = construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(atenpro_historico),
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_5__atenpro_historico__esp),
         grupos=grupos,
         columnas_valor=USUARIAS,
         anyo_inicio=ANYO_INICIO_ICD

@@ -16,6 +16,8 @@ from .utils_cgpj import (
 
 # Descarga automática o manual _________________________________________________________________________________
 
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
+
 MODO_MANUAL = False # TODO: testear modo manual
 
 PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_3_2-asuntos_penales_raw.csv"
@@ -29,32 +31,28 @@ URL = (
     "OUJVM001.px/"
 )
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_d_2_1",
-        "idioma": "esp",
-    },
-)
-def scraping_asuntos_penales(
+@dg.asset
+def f_3_d_2_1__scraping_asuntos_penales__esp(
     context: dg.AssetExecutionContext,
-    territorios_bbdd_cgpj_cruzado
+    f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp
 ) -> dg.Output:
     """
     Descarga por scraping del dataset de formas de asuntos penales.
     Si falla, hay un problema imprevisto con el scraping.
     """
     # Cargar datos
-    df_territorios = tsv_a_pandas_df(territorios_bbdd_cgpj_cruzado)
+    df_territorios = tsv_a_pandas_df(f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp)
 
     if not MODO_MANUAL:
         # Descarga de todos los datos del año objetivo por partido judicial 
 
+        anyo_inicio_act, anyo_fin_act = obtener_intervalo_anual(*FECHAS_ACTUALIZACION)
+
         selections = {
             "ctl01": list(range(
                 max(
-                    (ANYO_INICIO_ACTUALIZACION, ANYO_INICIO_BBDD_CGPJ_JVM)
-                ), ANYO_FIN_ACTUALIZACION + 1)
+                    (anyo_inicio_act, ANYO_INICIO_BBDD_CGPJ_JVM)
+                ), anyo_fin_act + 1)
             ),                                                          # ANNOS
             "ctl02": list(df_territorios[ID_PJUD_JVM].unique()),        # PJUDJVM
             "ctl03": [
@@ -89,26 +87,21 @@ COLUMNAS_SALIDA = [
     COD_CCAA, COD_PROV, COD_PJUD
 ]
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_d_2_2",
-        "idioma": "esp",
-    },
-)
-def asuntos_penales_cruzado(
+@dg.asset
+def f_3_d_2_2__asuntos_penales_cruzado__esp(
     context: dg.AssetExecutionContext,
-    scraping_asuntos_penales,
-    territorios_bbdd_cgpj_cruzado
+    f_3_d_2_1__scraping_asuntos_penales__esp,
+    f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp
 ) -> dg.Output:
     """
     Estandarización de códigos y nombres de territorios.
     """
     # Procesamiento estándar CGPJ
     df = procesar_dataset_cgpj(
-        scraping_asuntos_penales, 
-        territorios_bbdd_cgpj_cruzado,
-        SPECS_COLUMNAS_NECESARIAS
+        f_3_d_2_1__scraping_asuntos_penales__esp, 
+        f_3_d_0_2__territorios_bbdd_cgpj_cruzado__esp,
+        SPECS_COLUMNAS_NECESARIAS,
+        FECHAS_ACTUALIZACION
     )
 
     # Renombrar columnas
@@ -125,22 +118,16 @@ def asuntos_penales_cruzado(
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "espanya",
-        "codigo": "f_3_h_2",
-        "idioma": "esp",
-    },
-)
-def asuntos_penales_historico(
+@dg.asset(tags={"historico": ""})
+def f_3_h_2__asuntos_penales_historico__esp(
     context: dg.AssetExecutionContext,
-    asuntos_penales_cruzado,
+    f_3_d_2_2__asuntos_penales_cruzado__esp,
 ) -> dg.Output:
     """
     Actualizar dataset histórico de formas de asuntos penales.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, asuntos_penales_cruzado)
+    df = actualizar_historico(context, f_3_d_2_2__asuntos_penales_cruzado__esp, FECHAS_ACTUALIZACION)
 
     # Ordenar
     df = df.sort_values(COLUMNAS_SALIDA)
@@ -230,32 +217,24 @@ ANYO_INICIO_SANTA_COLOMA = 2018
 @dg.multi_asset(
     outs={
         "esp": dg.AssetOut(
-            key="asuntos_penales_santa_coloma_esp",
-            tags={
-                "proyecto": "santa_coloma",
-                "codigo": "v_2_3_2",
-                "idioma": "esp",
-            },
+            key="v_2_3_2__asuntos_penales_santa_coloma__esp",
+            tags={"santa_coloma": ""},
         ),
         "cat": dg.AssetOut(
-            key="asuntos_penales_santa_coloma_cat",
-            tags={
-                "proyecto": "santa_coloma",
-                "codigo": "v_2_3_2",
-                "idioma": "cat",
-            },
+            key="v_2_3_2__asuntos_penales_santa_coloma__cat",
+            tags={"santa_coloma": ""},
         ),
     },
 )
-def asuntos_penales_santa_coloma(
+def v_2_3_2__asuntos_penales_santa_coloma(
     context: dg.AssetExecutionContext,
-    asuntos_penales_historico,
+    f_3_h_2__asuntos_penales_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Evolució anual d'assumptes penals per tipologia a Catalunya,
     Baix Besòs i Santa Coloma de Gramanet des de 2018.
     """
-    df = tsv_a_pandas_df(asuntos_penales_historico)
+    df = tsv_a_pandas_df(f_3_h_2__asuntos_penales_historico__esp)
     df = df[df[ASUNTO_PENAL].isin(MAPA_CODIGOS_CATEGORIA)]
     df[ASUNTO_PENAL] = df[ASUNTO_PENAL].replace(MAPA_CODIGOS_CATEGORIA)
 
@@ -269,8 +248,8 @@ def asuntos_penales_santa_coloma(
         GRUPO_SANTA_COLOMA_PJUD,
     ]
 
-    df_base = construir_tabla_categorias_por_territorios(
-        df_historico=df,
+    df_base = pivotaje_anual_territorial(
+        df=df,
         grupos=grupos,
         columna_categoria=ASUNTO_PENAL,
         columna_valor=INGRESADOS_DIRECTAMENTE,
@@ -283,13 +262,10 @@ def asuntos_penales_santa_coloma(
     df_cat = df_base.rename(columns=COLUMNAS_CAT)
     df_cat[TERRITORIO] = df_cat[TERRITORIO].replace(TRADUCTOR_ESP_CAT)
 
-    yield from exportar_varios_pandas_df(
-        context,
-        {
-            "esp": df_esp,
-            "cat": df_cat,
-        },
-    )
+    yield from exportar_varios_pandas_df(context, {
+        "esp": df_esp,
+        "cat": df_cat,
+    })
 
 
 ANYO_INICIO_REUS = 2020
@@ -297,37 +273,29 @@ ANYO_INICIO_REUS = 2020
 @dg.multi_asset(
     outs={
         "esp": dg.AssetOut(
-            key="asuntos_penales_reus_esp",
-            tags={
-                "proyecto": "reus",
-                "codigo": "v_2",
-                "idioma": "esp",
-            },
+            key="v_2__asuntos_penales_reus__esp",
+            tags={"reus": ""},
         ),
         "cat": dg.AssetOut(
-            key="asuntos_penales_reus_cat",
-            tags={
-                "proyecto": "reus",
-                "codigo": "v_2",
-                "idioma": "cat",
-            },
+            key="v_2__asuntos_penales_reus__cat",
+            tags={"reus": ""},
         ),
     },
 )
-def asuntos_penales_reus(
+def v_2__asuntos_penales_reus(
     context: dg.AssetExecutionContext,
-    asuntos_penales_historico,
+    f_3_h_2__asuntos_penales_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Evolució anual d'assumptes penals per tipologia a Catalunya,
     a la província de Tarragona i a Reus (PJUD).
     """
-    df = tsv_a_pandas_df(asuntos_penales_historico)
+    df = tsv_a_pandas_df(f_3_h_2__asuntos_penales_historico__esp)
     df = df[df[ASUNTO_PENAL].isin(MAPA_CODIGOS_CATEGORIA)]
     df[ASUNTO_PENAL] = df[ASUNTO_PENAL].map(MAPA_CODIGOS_CATEGORIA)
 
-    df_base = construir_tabla_categorias_por_territorios(
-        df_historico=df,
+    df_base = pivotaje_anual_territorial(
+        df=df,
         grupos=GRUPOS_PROYECTO_REUS,
         columna_categoria=ASUNTO_PENAL,
         columna_valor=INGRESADOS_DIRECTAMENTE,
@@ -340,10 +308,7 @@ def asuntos_penales_reus(
     df_cat = df_base.rename(columns=COLUMNAS_CAT)
     df_cat[TERRITORIO] = df_cat[TERRITORIO].replace(TRADUCTOR_ESP_CAT)
 
-    yield from exportar_varios_pandas_df(
-        context,
-        {
-            "esp": df_esp,
-            "cat": df_cat,
-        },
-    )
+    yield from exportar_varios_pandas_df(context, {
+        "esp": df_esp,
+        "cat": df_cat,
+    })

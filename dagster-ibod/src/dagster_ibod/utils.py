@@ -5,7 +5,6 @@
     # python -m dagster_ibod.src.dagster_ibod.utils
 
 import dagster as dg
-import duckdb
 import hashlib
 import numpy as np
 import pandas as pd
@@ -22,11 +21,11 @@ from dagster_ibod.catalogo_territorial import *
 from dagster_ibod.columns import *
 from dagster_ibod.config import (
     CKAN, 
-    CKAN_URL, 
-    FECHA_FIN_ACTUALIZACION,
-    FECHA_INICIO_ACTUALIZACION,
+    CKAN_URL,
     NUMERO_MAXIMO_FILAS_MUESTRA, 
-    PATH_DATA
+    PATH_DATA,
+    PROYECTOS,
+    PROYECTO_GENERICO,
 )
 
 # Formato ______________________________________________________________________________________________________
@@ -50,8 +49,9 @@ Se define la siguiente convención:
         - codigo: corto, no único en general (pero si en conjunto con el ámbito y el proyecto)
         - idioma (usualmente "esp" o "cat")
 
-    - Un nombre único, asignado en el código.
-        Por ahora, es "invisible", pero se puede añadir al nombre del archivo.
+    - Un nombre único, asignado en el código, con este formato: {codigo}__{nombre}__{idioma}
+        - El código es obligatorio (no salta error si no se pone)
+        - El idioma es opcional
 
     - Un ámbito, asignado en defs.yaml dentro de cada ámbito.
 
@@ -66,10 +66,7 @@ De esta forma, un dataset se almacena en:
 - Una subcarpeta por dataset y un archivo por versión:
     identificador/identificador-timestamp.tsv
 
-Siendo el identificador ambito-proyecto-codigo-idioma
-
-Se recomienda mirar el archivo assets_feminicidios para ver cómo se definen los assets y los metadatos.
-
+Siendo el identificador ambito-proyecto-codigo-nombre-idioma
 """
 # Errores custom _______________________________________________________________________________________________
 
@@ -276,22 +273,59 @@ def _gestionar_ckan(
 
 # Contrato con el Dagster ______________________________________________________________________________________
 
-def _get_sample(path: Path) -> str:
-    """Obtiene una muestra del dataset en formato Markdown."""
-    with duckdb.connect() as conn:
-        df_sample = conn.execute(
-            """
-            SELECT *
-            FROM read_csv_auto(?, all_varchar=true)
-            LIMIT ?
-            """,
-            [str(path), NUMERO_MAXIMO_FILAS_MUESTRA],
-        ).df()
+def _verify_exported_file(path: Path) -> dict[str, int]:
+    """Verify that an exported dataset file exists, is non-empty, and can be read as TSV.
 
-    if "geometry" in df_sample.columns:
-        df_sample["geometry"] = "<geometría>"
+    Intended to run before CKAN upload/management and output metadata generation so
+    corrupted or missing exports fail early.
 
-    return df_sample.to_markdown(index=False)
+    Args:
+        path: Filesystem path to the exported dataset file.
+
+    Returns:
+        A dictionary with basic file metrics: ``size_bytes`` (total file size)
+        and ``preview_cols`` (column count from the first 5 rows).
+
+    Raises:
+        TypeError: If ``path`` is not a ``Path`` instance.
+        FileNotFoundError: If ``path`` does not exist or is not a regular file.
+        ValueError: If the file is empty, unreadable as UTF-8-BOM TSV, or has no columns.
+
+    Función creada por IA generativa.
+    """
+    if not isinstance(path, Path):
+        raise TypeError(f"Se esperaba como output un Path, pero se ha recibido {type(path).__name__}")
+    if not path.exists() or not path.is_file():
+        raise FileNotFoundError(f"El archivo que se debía exportar no existe: {path}")
+
+    size_bytes = path.stat().st_size
+    if size_bytes == 0:
+        raise ValueError(f"El archivo exportado está vacío (0 bytes): {path}")
+
+    # Quick readability + format sanity check (matches your TSV/UTF-8-BOM export)
+    try:
+        preview = pd.read_csv(path, sep="\t", encoding="utf-8-sig", nrows=5)
+    except Exception as exc:
+        raise ValueError(f"El archivo exportado no se puede leer como TSV: {path}") from exc
+
+    if len(preview.columns) == 0:
+        raise ValueError(f"El archivo exportado no tiene columnas: {path}")
+
+    return {"size_bytes": size_bytes, "preview_cols": len(preview.columns)}
+
+
+def _get_sample_and_n_filas(path: Path) -> tuple[str, int]:
+    """Obtiene una muestra del dataset en Markdown y su número de filas."""
+    # Es ineficiente, pero garantiza tener el número exacto de filas.
+        # Si no se lee el dataset entero, los enters pueden hacer que el número de filas sea incorrecto.
+    df = pd.read_csv(path, sep="\t", encoding="utf-8-sig")
+
+    if GEOMETRY in df.columns:
+        df[GEOMETRY] = "<geometría>"
+
+    muestra = df.head(NUMERO_MAXIMO_FILAS_MUESTRA).to_markdown(index=False)
+
+    return muestra, len(df)
 
 
 def enriched_output(
@@ -309,6 +343,7 @@ def enriched_output(
     - Los tags como metadata
     - Una muestra del dataset en metadata
     """
+    file_stats = _verify_exported_file(path)
 
     _gestionar_ckan(context, path, output_name)
 
@@ -319,9 +354,13 @@ def enriched_output(
     code_metadata = context.assets_def.metadata_by_key[asset_key]
 
     # Añadir metadatos
+    muestra, n_filas = _get_sample_and_n_filas(path)
+    
     metadata = {
         **code_metadata,
-        "muestra": dg.MetadataValue.md(_get_sample(path)),
+        "muestra": dg.MetadataValue.md(muestra),
+        "n_filas": str(n_filas),
+        "tamanyo_bytes": file_stats["size_bytes"],
         "tags": dg.MetadataValue.json(tags),
         "ruta": str(path)
     }
@@ -364,38 +403,24 @@ def _get_csv_folder(
     tags = context.assets_def.tags_by_key[asset_key]
 
     ambito = tags.get("ambito")         # Definida en defs.yaml dentro de cada ambito
-    proyecto = tags.get("proyecto")     # Definida en el asset
-    codigo = tags.get("codigo")         # Definida en el asset
-    idioma = tags.get("idioma")         # Definida en el asset
     
     if not isinstance(ambito, str):
         raise ValueError(
             f"Tag de ámbito no asignada para el asset {asset_key}. "
             'La tag "ambito" es obligatoria. Se debe definir a partir de un archivo defs.yaml.'
         )
-    if not isinstance(proyecto, str):
-        raise ValueError(
-            f"Tag de proyecto inexistente para el asset {asset_key}. "
-            'La tag "proyecto" es obligatoria. Se debe definir en el archivo .py.'
-        )
-    if not isinstance(codigo, str):
-        raise ValueError(
-            f"Tag de código inexistente para el asset {asset_key}. "
-            'La tag "codigo" es obligatoria. Se debe definir en el archivo .py.'
-        )
-    if not isinstance(idioma, str):
-        raise ValueError(
-            f"Tag de idioma inexistente para el asset {asset_key}. "
-            'La tag "idioma" es obligatoria. Se debe definir en el archivo .py.'
-        )
 
     # Generar nombre del dataset a partir del AssetKey
     nombre = "-".join(asset_key.path)
         # Esto permite que una key sea una lista en lugar de un str
 
+    # Analizar labels de proyecto
+    labels = {tag for tag in tags.keys() if tags[tag] == ""}
+    proyectos_encontrados = [label for label in labels if label in PROYECTOS]
+    proyecto = proyectos_encontrados[0] if len(proyectos_encontrados) == 1 else PROYECTO_GENERICO
+
     # Construir identificador
-    identificador = f"{ambito}-{proyecto}-{codigo}-{idioma}-{nombre}"
-        # TODO: decidir si dejamos "nombre" (el nombre de la función en Python)
+    identificador = f"{ambito}-{proyecto}-{nombre}"
         # TODO: decidir cómo organizar las salidas
     folder = PATH_DATA / ambito / "output" / identificador
 
@@ -555,12 +580,6 @@ def obtener_intervalo_anual(fecha_inicio, fecha_fin) -> tuple[int, int]:
         anyo_fin -= 1
 
     return anyo_inicio, anyo_fin
-
-
-ANYO_INICIO_ACTUALIZACION, ANYO_FIN_ACTUALIZACION = obtener_intervalo_anual(
-    FECHA_INICIO_ACTUALIZACION,
-    FECHA_FIN_ACTUALIZACION
-)
 
 
 # Comparación de texto _________________________________________________________________________________________

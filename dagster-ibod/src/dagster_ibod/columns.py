@@ -83,6 +83,8 @@ COD_COMARCA_CAT = "Codi de comarca"
 
 TOTAL = "Total"
 
+CALCULO = "Resultado del cálculo"
+
 # Columnas del Portal de la Delegación del Gobierno contra la VG -----------------------------------------------
 
 # Feminicidios y huérfanos
@@ -140,6 +142,15 @@ RELACION_VIC_DEN = "Relación entre la víctima y el denunciado"
 
 MEDIDA_PROTECCION = "Medida de protección"
 
+# Columnas de INEBase ------------------------------------------------------------------------------------------
+
+NOMBRE = "Nombre"
+VALOR = "Valor"
+EDAD = "Grupo de edad"
+ID = "Id"
+VARIABLE_ID = "Variable.Id"
+SEXO = "Sexo"
+
 # Columnas de Dades Obertes Catalunya --------------------------------------------------------------------------
 
 SEXO_CAT = "Sexe"
@@ -165,6 +176,11 @@ PERSONA_QUE_TRUCA = "Persona que truca"
 DETALL_PERSONA_QUE_TRUCA = "Detall de la persona que truca"
 RELACIO_AGRESSOR = "Relació amb l'agressor"
 TEMPS_RELACIO = "Temps de relació"
+
+# Columnas del IGN ---------------------------------------------------------------------------------------------
+
+GEOMETRY = "geometry"
+
 
 # Especificaciones para el schema matching _____________________________________________________________________
 """
@@ -241,7 +257,7 @@ COLUMNS_SPECS: dict[str, SimpleColumnSpec] = {
     COD_PROV: SimpleColumnSpec(
         name=COD_PROV,
         kind="int",
-        aliases=("CPRO",)
+        aliases=("CPRO", "Codigo")
     ),
     COD_PROV_CAT: SimpleColumnSpec(
         name=COD_PROV_CAT,
@@ -367,6 +383,34 @@ COLUMNS_SPECS: dict[str, SimpleColumnSpec] = {
         name=INGRESADOS_DIRECTAMENTE,
         kind="int",
         aliases=("Ingresados directamente", )
+    ),
+
+    # INEBase ------------------------------
+
+    NOMBRE: SimpleColumnSpec(
+        name=NOMBRE,
+        kind="str",
+        aliases=("Nombre", )
+    ),
+    VALOR: SimpleColumnSpec(
+        name=VALOR,
+        kind="int",
+        aliases=("Valor", )
+    ),
+    EDAD: SimpleColumnSpec(
+        name=EDAD,
+        kind="str",
+        aliases=("Edades", "Grupo de edad")
+    ),
+    ID: SimpleColumnSpec(
+        name=ID,
+        kind="str",
+        aliases=("Id", )
+    ),
+    VARIABLE_ID: SimpleColumnSpec(
+        name=VARIABLE_ID,
+        kind="str",
+        aliases=("Variable.Id", )
     ),
 
     # Dades Obertes Catalunya ------------------------------

@@ -468,7 +468,8 @@ def anyadir_pjud(df: pd.DataFrame, df_territorios: pd.DataFrame) -> pd.DataFrame
 def procesar_dataset_cgpj(
     path_df_principal: Path,
     territorios_bbdd_cgpj_cruzado: Path,
-    specs_columnas_necesarias: list[SimpleColumnSpec]
+    specs_columnas_necesarias: list[SimpleColumnSpec],
+    fechas_actualizacion: FechasDataset
 ) -> pd.DataFrame:
     """
     Procesamiento estándar para los datasets del CGPJ:
@@ -485,7 +486,7 @@ def procesar_dataset_cgpj(
     df = limpieza_inicial(df, specs_columnas_necesarias)
 
     # Limitar años al intervalo objetivo
-    df = df[df[ANYO].between(*obtener_intervalo_anual(FECHA_INICIO_ACTUALIZACION, FECHA_FIN_ACTUALIZACION))]
+    df = df[df[ANYO].between(*obtener_intervalo_anual(fechas_actualizacion.inicio, fechas_actualizacion.fin))]
 
     # Estandarizar ORGJUD -> PJUD + COD_PJUD
     df = anyadir_pjud(df, df_territorios)

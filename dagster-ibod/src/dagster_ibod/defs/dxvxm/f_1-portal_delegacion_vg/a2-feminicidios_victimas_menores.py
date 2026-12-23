@@ -4,7 +4,6 @@
 # Dependencias _________________________________________________________________________________________________
 
 import dagster as dg
-import pandas as pd
 
 from typing import Generator
 
@@ -18,6 +17,8 @@ from .utils_pdvg import (
 
 # Descarga manual ______________________________________________________________________________________________
 
+FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
+
 PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_1_2-feminicidios_menores_raw.csv"
 
 COLUMNAS_NECESARIAS = [CCAA, PROV, ANYO, VICTIMAS_MENORES]
@@ -27,79 +28,61 @@ SPECS_COLUMNAS_NECESARIAS: list[SimpleColumnSpec] = [
 ]
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_d_2_1",
-        "idioma": "esp",
-    },
-)
-def victimas_menores_clean(context: dg.AssetExecutionContext) -> dg.Output:
+@dg.asset
+def f_1_d_2_1__victimas_menores_clean__esp(context: dg.AssetExecutionContext) -> dg.Output:
     """
     Lectura y limpieza del dataset de víctimas menores.
     Si falla, hay un problema imprevisto con el nuevo dataset.
     """    
     # Proceso de carga y limpieza común para el portal
-    df = leer_csv_pdvg(PATH_DATASET, SPECS_COLUMNAS_NECESARIAS)
+    df = leer_csv_pdvg(PATH_DATASET, SPECS_COLUMNAS_NECESARIAS, FECHAS_ACTUALIZACION)
 
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_d_2_2",
-        "idioma": "esp",
-    },
-)
-def victimas_menores_cruzado(
+@dg.asset
+def f_1_d_2_2__victimas_menores_cruzado__esp(
     context: dg.AssetExecutionContext,
-    victimas_menores_clean,
-    ccaa_prov_muni
+    f_1_d_2_1__victimas_menores_clean__esp,
+    f_11_d_1_4__ccaa_prov_muni__esp
 ) -> dg.Output:
     """
     Normalización del dataset de víctimas menores, cruzándolo con el del IGN.
     """
     # Cargar datos
-    df = tsv_a_pandas_df(victimas_menores_clean)
-    df_regional = tsv_a_pandas_df(ccaa_prov_muni)
+    df = tsv_a_pandas_df(f_1_d_2_1__victimas_menores_clean__esp)
+    df_regional = tsv_a_pandas_df(f_11_d_1_4__ccaa_prov_muni__esp)
 
     # Cruzar regiones
     df = cruzar_regiones(context, df, df_regional)
 
+    # Sustituir NaNs por ceros
+    df = rellenar_nans(
+        df,
+        tsv_a_pandas_df(f_11_d_1_4__ccaa_prov_muni__esp),
+        niveles_territoriales=["CCAA", "PROV"],
+        indicadores=[VICTIMAS_MENORES]
+    )
+
+    # Ordenar filas
+    df = df.sort_values(COLUMNAS_NECESARIAS).reset_index(drop=True)
+
     return exportar_pandas_df(context, df)
 
 
-@dg.asset(
-    tags={
-        "proyecto": "generico",
-        "codigo": "f_1_h_2",
-        "idioma": "esp",
-
-        "historico": "",
-    },
-)
-def victimas_menores_historico(
+@dg.asset(tags={"historico": ""})
+def f_1_h_2__victimas_menores_historico__esp(
     context: dg.AssetExecutionContext,
-    victimas_menores_cruzado,
-    ccaa_prov_muni
+    f_1_d_2_2__victimas_menores_cruzado__esp
 ) -> dg.Output:
     """
     Actualizar dataset histórico de víctimas menores.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, victimas_menores_cruzado)
+    df = actualizar_historico(context, f_1_d_2_2__victimas_menores_cruzado__esp, FECHAS_ACTUALIZACION)
 
-    # Sustituir NaNs por ceros
-    df = rellenar_nans(
-        df,
-        tsv_a_pandas_df(ccaa_prov_muni),
-        niveles_territoriales=["CCAA", "PROV"],
-        indicadores=[VICTIMAS_MENORES]
-    )
-
-    # Ordenar
-    df = df.sort_values([CCAA, PROV, ANYO]).reset_index(drop=True)
+    # Ordenar filas
+    df = df.sort_values(COLUMNAS_NECESARIAS).reset_index(drop=True)
 
     return exportar_pandas_df(context, df)
 
@@ -110,39 +93,26 @@ def victimas_menores_historico(
 ANYO_INICIO_LINECHART = 2013
 
 @dg.multi_asset(
-    #group_name="victimas_menores_linechart",
     outs={
         "esp": dg.AssetOut(
-            key="victimas_menores_linechart_esp",
-            tags={
-                "proyecto": "espanya",
-                "codigo": "v_6_8",
-                "idioma": "esp",
-
-                "espanya": "",
-            },
+            key="v_6_8__victimas_menores_linechart__esp",
+            tags={"espanya": ""},
         ),
         "cat": dg.AssetOut(
-            key="victimas_menores_linechart_cat",
-            tags={
-                "proyecto": "catalunya",            
-                "codigo": "v_6_12",
-                "idioma": "cat",
-
-                "catalunya": "",
-            },
+            key="v_6_12__victimas_menores_linechart__cat",
+            tags={"catalunya": ""},
         ),
     },
 )
 def victimas_menores_linechart(
     context: dg.AssetExecutionContext,
-    victimas_menores_historico,
+    f_1_h_2__victimas_menores_historico__esp,
 ) -> Generator[dg.Output, None, None]:
     """
     Víctimas de feminicidios menores de edad anuales desde 2013 en las CCAA.
     """
-    df = construir_tabla_por_territorios(
-        df_historico=tsv_a_pandas_df(victimas_menores_historico),
+    df = series_anuales_territoriales(
+        df=tsv_a_pandas_df(f_1_h_2__victimas_menores_historico__esp),
         grupos=grupos_ccaa(incluir_ceuta_y_melilla=False),
         columnas_valor=VICTIMAS_MENORES,
         anyo_inicio=ANYO_INICIO_LINECHART
