@@ -1,58 +1,48 @@
 # Análisis de datos para DxVxM / DxVxD
 
-A fecha de 2026-11-11, en el Excel de la documentación se listan las siguientes fuentes:
+Durante el desarrollo de la versión inicial del proyecto, se han analizado varios datasets de este ámbito.
 
-1. [Portal Estadístico de la Delegación del Gobierno contra la Violencia de Género](https://estadisticasviolenciagenero.igualdad.gob.es/)
+Estas son las fuentes a las que peretenecen (notad que los números de la lista son IDs):
 
-2. [Portal estadístico de Criminalidad](https://estadisticasdecriminalidad.ses.mir.es/publico/portalestadistico/)
+- 1. [Portal Estadístico de la Delegación del Gobierno contra la Violencia de Género](https://estadisticasviolenciagenero.igualdad.gob.es/)
 
-3. [Estadística Judicial (Consejo General del Poder Judicial)](https://www6.poderjudicial.es/PXWeb-2025-v1/pxweb/es/)
+- 2. [Portal estadístico de Criminalidad](https://estadisticasdecriminalidad.ses.mir.es/publico/portalestadistico/)
 
-4. [INEbase](https://www.ine.es/dyngs/INEbase/listaoperaciones.htm)
+- 3. [Estadística Judicial (Consejo General del Poder Judicial)](https://www6.poderjudicial.es/PXWeb-2025-v1/pxweb/es/)
 
-5. [Dades Obertes Catalunya](https://analisi.transparenciacatalunya.cat/)
+- 4. [INEbase](https://www.ine.es/dyngs/INEbase/listaoperaciones.htm)
 
-6. [Idescat](https://www.idescat.cat/)
+- 5. [Dades Obertes Catalunya](https://analisi.transparenciacatalunya.cat/)
 
-7. [Article de premsa a govern.cat](https://govern.cat/salapremsa/notes-premsa/420708/en-el-primer-any-de-funcionament-de-la-usav-s-han-ates-843-casos-de-violencies)
+- 6. [Idescat](https://www.idescat.cat/)
 
-8. La Ciba (Ajuntament de Santa Coloma de Gramenet)
+- 10. [Central de Información Económico-Financiera](https://www.hacienda.gob.es/es-ES/CDI/Paginas/centraldeinformacion.aspx)
 
-9. [La Justicia en Datos](https://datos.justicia.es/)
+- 11. [Instituto Geográfico Nacional](https://api-features.ign.es/)
 
-10. [Central de Información Económico-Financiera](https://www.hacienda.gob.es/es-ES/CDI/Paginas/centraldeinformacion.aspx)
+- 13. [Servicio Público de Justicia - Zona de descargas](https://www.mjusticia.gob.es/es/servicio-justicia/organizacion-justicia/servicio-jueces/zona-descargas)
 
-11. [Instituto Geográfico Nacional](https://api-features.ign.es/)
+- 14. [Institut Cartogràfic i Geològic de Catalunya](https://www.icgc.cat/ca)
 
 Nota: estas fuentes no tienen por qué ser las originales, pero son de donde IBOD extrae los datos.
 
-## 2 enfoques principales para los datasets
+## Información sobre cada fuente
 
-Hay 2 enfoques principales en cuanto a cómo se descargan y almacenan los datasets.
+A continuación se da información de las fuentes relativas a su automatización, como por ejemplo:
 
-### Enfoque A: renovar el dataset entero
+- Método de descarga.
 
-Básicamente consiste en descargar el dataset entero.
+- Particularidades de sus variables.
 
-La principal desventaja está en los datasets de gran volumen o los datasets cuyos datos antiguos se borran.
-
-### Enfoque B: acumular los nuevos datos
-
-Básicamente descargamos solo los nuevos datos y los acumulamos.
-
-Es la única forma de guardar datasets cuyos datos antiguos ya no están en la fuente.
-
-La principal desventaja es que hay que ir con cuidado en el momento de actualizar, o podemos acabar añadiendo los mismos datos de forma repetida.
-
-Es imprescindible, a nivel de trazabilidad, que se marque con un *timestamp* cada fila en este tipo de datasets. Así se puede revertir una actualización errónea. Esto se debe hacer tanto si se genera una nueva copia del dataset con los datos antiguos + los nuevos como si se actualiza el archivo que ya se tenía (este comportamiento sería el más típico si se usan bases de datos SQL).
-
-## Algunas conclusiones para cada fuente
+- Cuestiones de calidad de datos.
 
 ### Fuente 1. [Portal Estadístico del Gobierno contra la Violencia de Género]((https://estadisticasviolenciagenero.igualdad.gob.es/))
 
-Este portal funciona con [Saiku](https://saiku.bi/), una capa de gestión por encima de lo que aparenta ser un *data warehouse*.
+Esta es una de las fuentes más relevantes y usadas de este ámbito de trabajo.
 
-No ofrece archivos, sino que se debe seleccionar:
+Este portal funciona con [Saiku](https://saiku.bi/), una capa de gestión por encima de lo que aparenta ser un data warehouse.
+
+Para descargar datos, el usuario debe seleccionar:
 
 - Un ámbito de análisis, que desbloquea unos indicadores y variables para agregar y mostrar los datos.
 
@@ -60,9 +50,13 @@ No ofrece archivos, sino que se debe seleccionar:
 
 - Variables de análisis para las filas.
 
+- Opcionalmente, filtros a aplicar a las filas.
+
 De forma manual, te obliga a descargar, por tanto, un subset (una tabla) basado en los ejes seleccionados, que se puede guardar como CSV o Excel.
 
-Con técnicas de scraping, se puede intentar generar el link de descarga de un subconjunto determinado. Se ha intentado hacer esto y, si bien se ha conseguido el enlace usando las herramientas de desarrollador, este caduca. Se debe descubrir cómo generar ese enlace y conseguirlo sin usar un navegador web.
+Con técnicas de scraping, se puede intentar generar el link de descarga de un subconjunto determinado.
+
+Para la automatización, se ha mantenido la descarga manual.
 
 #### Datasets
 
@@ -324,31 +318,6 @@ Se ha analizado y comparado con el del INEBase (para la desagregación por provi
 Se emplea igualmente el dataset del Idescat porque así ya estará la base hecha por si más adelante se descarga desagregando por ámbitos, comarcas o municipios.
 
 ___
-### Fuente 7: [Article de premsa a govern.cat](https://govern.cat/salapremsa/notes-premsa/420708/en-el-primer-any-de-funcionament-de-la-usav-s-han-ates-843-casos-de-violencies)
-
-Esta fuente es un artículo que contiene algunos datos en tablas. No se actualiza.
-
-- No se analiza ni automatiza.
-
-
-___
-### Fuente 8: La Ciba (Ajuntament de Santa Coloma de Gramenet)
-
-Estos datos se envían a IBOD, por lo que no tienen por qué ser públicos.
-
-En según qué ocasiones, es necesario anonimizar los datasets.
-
-- Pendiente de análisis
-___
-### Fuente 9: [La Justicia en Datos](https://datos.justicia.es/)
-
-Actualmente en desuso.
-
-Había un dataset documentado de esta fuente, pero no se encuentra. Es el dataset de partidos judiciales.
-
-- Se propone usar uno de Dades Obertes Catalunya en su lugar.
-
-___
 ### Fuente 10: [Central de Información Económico-Financiera](https://www.hacienda.gob.es/es-ES/CDI/Paginas/centraldeinformacion.aspx)
 
 Se utilizan solamente los datos de presupuestos por ente (particularmente, para los entes relacionados con igualdad de género y con deportes.)
@@ -379,6 +348,24 @@ Se propone como fuente de verdad para las geometrías de las CCAA, provincias y 
 Permite descargar los datos a través de API.
 
 ___
+### Fuente 13: [Servicio Público de Justicia - Zona de descargas](https://www.mjusticia.gob.es/es/servicio-justicia/organizacion-justicia/servicio-jueces/zona-descargas)
+
+Se utiliza para extraer el mapeo de municipios a sus partidos judiciales.
+
+Descarga manual.
+
+___
+### Fuente 14. [Institut Cartogràfic i Geològic de Catalunya](https://www.icgc.cat/ca)
+
+Se propone para usar las divisiones administrativas de Cataluña (como comarcas).
+
+
+## Comentarios sobre otras fuentes que no se han analizado
+
+### Fuente 7: [Article de premsa a govern.cat](https://govern.cat/salapremsa/notes-premsa/420708/en-el-primer-any-de-funcionament-de-la-usav-s-han-ates-843-casos-de-violencies)
+
+Esta fuente es un artículo que contiene algunos datos en tablas. No se actualiza.
+
 ### Fuente 12: [Intituto de las Mujeres](https://www.inmujeres.gob.es/elInstituto/queHacemos/memoria/home.htm)
 
 Solamente se extrae un valor cada año del archivo PDF "Memoria de actividades". No se automatiza ni analiza, pero se documenta en el Excel.

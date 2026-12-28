@@ -1,6 +1,6 @@
 # config.py
 
-# import dagster as dg
+import dagster as dg
 import pandas as pd
 import tomllib
 
@@ -216,7 +216,9 @@ NA_SENTINELS = frozenset({
 })
 """Strings interpretados como NaNs."""
 
-MAX_WORKERS = 4
+DEFAULT_EXECUTOR = dg.in_process_executor # Ejecución serial, sin paralelismo de assets, para ahorrar recursos.
+
+MAX_WORKERS = 2 # Número de workers en paralelismo de Python (en un mismo asset de Dagster)
 """Número de hilos máximos para ejecuciones en paralelo."""
 
 UMBRAL_DIFERENCIA_ACTUALIZACION = 0.10

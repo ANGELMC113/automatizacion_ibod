@@ -19,6 +19,9 @@ from .utils_doc import query_dades_obertes
 
 # Auxiliar _____________________________________________________________________________________________________
 
+DEBUG: bool = True
+"""Printear mensajes de depuración."""
+
 _YEAR_RE = re.compile(r"^(?P<year>\d{4})$")
 _SEM_RE = re.compile(
     r"^(?P<year>\d{4})_(?:(?P<s_num>S[12])|(?P<n_sem>[12]S))$",
@@ -143,8 +146,14 @@ def f_5_d_1_1__descargar_registro_siad__cat(context: dg.AssetExecutionContext) -
         # Intentar descargar primero y filtrar después
         df = query_dades_obertes(CODIGO_DATASET, "SELECT * LIMIT 10000000")
 
+    if DEBUG:
+        print("memory_usage del df descargado:", df.memory_usage(deep=True))
+
     # Limpieza de NaNs + schema matching
     df = limpieza_inicial(df, SPECS_COLUMNAS_NECESARIAS)
+
+    if DEBUG:
+        print("memory_usage tras limpieza_inicial:", df.memory_usage(deep=True))
 
     # Mapear 'YYYY', 'YYYY_S1'/'YYYY_1S', y 'YYYY_S2'/'YYYY_2S' al año entero base
     years = df[ANYO_CAT].map(_extract_year)
@@ -236,7 +245,12 @@ def f_5_h_1__registro_siad_historico__cat(
     Actualizar dataset histórico del registro de los SIAD.
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, f_5_d_1_2__registro_siad_cruzado__cat, FECHAS_ACTUALIZACION)
+    df = actualizar_historico(
+        context,
+        f_5_d_1_2__registro_siad_cruzado__cat,
+        columna_temporal=ANYO_CAT,
+        fechas_actualizacion=FECHAS_ACTUALIZACION
+        )
 
     # Ordenar
     df = df.sort_values([ANYO_CAT, *COLUMNAS_NECESARIAS])

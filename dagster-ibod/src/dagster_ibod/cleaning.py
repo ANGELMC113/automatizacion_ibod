@@ -101,6 +101,9 @@ def limpieza_inicial(
     # Normalizar NaNs
     df = normalize_na_values(df.copy())
 
+    # TODO DEBUG
+    print("memory_usage tras normalize_na_values:", df.memory_usage(deep=True))
+
     # Schema matching
     df, _ = apply_schema_mapping(df, columnas_necesarias)
 

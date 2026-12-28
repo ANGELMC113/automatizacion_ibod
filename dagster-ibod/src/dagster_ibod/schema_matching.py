@@ -265,7 +265,7 @@ def resolve_simple_mapping(
 
     # 2. Capa de texto parecido + compatibilidad de tipo para especificaciones pendientes
     valid_conversions: dict[tuple[str, str], pd.Series] = {}
-    candidates: list[tuple[float, float, str, str]] = []
+    candidates: list[tuple[float, float, str, str]] = []    
 
     # Para las columnas de salida que nos falten:
     for spec in unresolved:
@@ -279,6 +279,11 @@ def resolve_simple_mapping(
             valid_conversions,
             candidates
         )
+
+    # TODO DEBUG
+    print("memory_usage en la capa 2 de resolve_simple_mapping:", df.memory_usage(deep=True))
+    print("len(unresolved):", len(unresolved))
+    print("len(candidates):", len(candidates))
 
     # Prioriza primero las parejas con mayor puntuación global
     candidates.sort(key=lambda item: item[0], reverse=True)

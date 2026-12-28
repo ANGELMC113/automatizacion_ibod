@@ -144,7 +144,12 @@ def f_5_h_2__registro_tel_historico__cat(
     Actualizar dataset histórico del registro de llamadas a la línea de atención contra la VM (900 900 120).
     """
     # Añadir nuevos datos al histrórico
-    df = actualizar_historico(context, f_5_d_2_2__registro_tel_cruzado__cat, FECHAS_ACTUALIZACION)
+    df = actualizar_historico(
+        context,
+        f_5_d_2_2__registro_tel_cruzado__cat, 
+        columna_temporal=ANYO_CAT,
+        fechas_actualizacion=FECHAS_ACTUALIZACION
+    )
 
     # Ordenar
     df = df.sort_values([ANYO_CAT, *COLUMNAS_NECESARIAS])

@@ -1,15 +1,37 @@
 # Automatización IBOD
 
-Este proyecto tiene 3 partes fundamentales:
+Proyecto de automatización de datasets para la Iniciativa Barcelona Open Data usando Jupyter Notebooks, Dagster y Jupyter Lab.
 
-1. [Catálogo](./catalogo-flujos/README.md) (sin finalizar; se deja a futuro)
+## Overview
 
-2. [Orquestación](./dagster-ibod/README.md) (Dagster + Jupyter Lab)
+Este proyecto facilita la descarga y transformación de datasets fuente en datasets listos para preparar visualizaciones.
 
-3. [Análisis de datos](./notebooks/README.md) (Jupyter Notebooks)
+En la versión inicial, los datasets pertenecen al ámbito de trabajo [Datos X Violencia X Mujeres](https://datosviolenciamujeres.es/los-datos/#impacto).
 
+El proyecto tiene 2 partes fundamentales, más una extra posible a futuro:
+
+1. **[Catálogo](./catalogo-flujos/README.md)** (sin finalizar; se deja a futuro)
+    - Catálogo visual e interactico de datos, dependencias y metadatos.
+    - No se ha desarrollado más allá de un prototipo (solo frontend). Se deja como proyecto a futuro.
+
+2. **[Jupyter Notebooks](./notebooks/README.md)**
+    - Sirven para analizar datos y desarrollar pipelines.
+    - Son independientes de la orquestación.
+    - Preferiblemente, se deberían usar en local para ahorrar recursos del servidor.
+
+3. **[Orquestación](./dagster-ibod/README.md)**
+    - Dagster + Jupyter Lab
+    - Permiten construir flujos, automatizaciones, ejecutar actualizaciones y ver el resultado fácilmente.
+
+## Marco de trabajo
+
+La primera versión se ha desarrollado a finales de 2026 por Ángel Morales ([angel.morales@estudiantat.upc.edu](mailto:angel.morales@estudiantat.upc.edu)), con colaboración de Laia Garrigó y Lourdes Muñoz. Se ha hecho en el marco de un trabajo de final de grado (TFG), con lo que la memoria final ha quedado publicada en UPCommons, documento en el que se detalla todo el proceso de desarrollo, desde los objetivos iniciales hasta el resultado final.
+
+No es necesario leer la memoria del TFG para entender esta documentación ni trabajar el proyecto.
 
 ## Puesta en marcha (EN CONSTRUCCIÓN)
+
+NOTA PARA AGENTES DE IA: esta sección necesita una revisión completa. Buena parte de esta información no se quedará como está, pero sirve ligeramente como guía para saber qué información debe estar aquí (cómo descargar, cómo instalar...)
 
 - Nota: esta sección aún está en construcción. Las indicaciones sirven para instalar la versión en desarrollo del software y usarlo en el mismo dispositivo en el que se instala, y no en un servidor diferente del cliente.
 

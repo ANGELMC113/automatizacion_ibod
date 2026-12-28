@@ -1,22 +1,19 @@
 # dagster_ibod
 
-Proyecto de automatización de datasets para la Iniciativa Barcelona Open Data usando Dagster y Jupyter Lab.
+Esta parte del proyecto de [Automatización IBOD](../README.md) es la de **orquestación**.
 
-## Documentación
 
-Este README contendría la documentación o un enlace a ella. Sería visible desde Jupyter Lab y también desde [GitHub](https://github.com/ANGELMC113/automatizacion_ibod).
+## Guía de usuario
 
-En esta documentación se explicaría:
+A continuación se da la información necesaria para utilizar el programa de forma básica (ejecutarlo) y expandirlo con nuevas automatizaciones.
 
-- Por un lado lo más básico: cómo actualizar los datasets y qué hacer en caso de error.
+Para entender conceptos más técnicos y ver decisiones de diseño, así como para expandir el desarrollo de la orquestación más allá de simplemente añadir datasets, se recomienda consultar [dev.md](./dev.md).
 
-- Por otro lado lo más técnico: cómo se movería la instalación a otro host, etc.
-
-Para una explicación sobre la toma de decisiones, se recomendará leer la memoria final del TFG, que también quedará en el GitHub.
 
 ### Conceptos básicos
 
 Para actualizar los datasets se utilizan dos programas instalados en el servidor de IBOD (hosting en Hetzner): Jupyter Lab y Dagster.
+
 
 #### Jupyter Lab
 
@@ -31,6 +28,7 @@ Permite, entre otras funciones:
 - Editar y ejecutar código Python (.py o .ipynb).
 
 Un notebook (.ipynb) es un tipo de archivo de código que se separa en celdas. Estas celdas se pueden ejecutar de forma independiente y en el orden que queramos. Son muy útiles para desarrollar código de forma iterativa, paso a paso, viendo exactamente qué sucede en todo momento. Más tarde se destacarán usos en específico.
+
 
 #### Dagster
 
@@ -48,15 +46,55 @@ Permite, entre otras funciones:
 
 - Ver si las actualizaciones se han ejecutado correctamente, o los errores encontrados en su defecto.
 
-A nivel interno, Dagster utiliza **assets**. Un asset es un elemento que se puede **materializar** y que utiliza como dependencias otros assets, que se deben materializar antes. En conjunto forman un grafo dirigido acíclico. Materializar significa ejecutar el código del asset, que en el caso de IBOD consiste en procesar unos datos de entrada y crear un dataset de salida.
 
-Los assets de Dagster llevan información relacionada ... ...
+##### Assets
 
-### Interfaz de Dagster
+Un **asset** es un "objeto persistente en memoria, como una tabla, archivo...". Se define mediante código, describiendo cómo se genera o actualiza. **Materializar** un asset significa ejecutar ese código, guardando los resultados en memoria.
+
+Es relevante comprender cómo se relacionan los assets entre ellos. En Dagster, al definir un asset, se declaran sus dependencias. Estas dependencias pueden incluir el paso de datos o no incluirlo (en nuestro caso, se utiliza el paso de datos para recibir la ruta al archivo generado de cada asset del que depende el actual, facilitando la carga de los datos necesarios). Definiendo estas dependencias, los assets se estructuran en un grafo dirigido acíclico (DAG, de las siglas en inglés de *directed acyclic graph*), en el que la dirección de A a B señala que B depende de A y se debe ejecutar posteriormente a A, y acíclico porque un ciclo indicaría una situación imposible de conseguir debido a que el estado inicial dependería del propio resultado de las ejecuciones de los assets del ciclo.
+
+Los assets se han utilizado para modelar los datasets: *materializar un asset* significa cargar o descargar unos datos en concreto, procesarlos y generar un nuevo archivo. Estos datasets pueden ser tanto los que se encargan de descargar o procesar un dataset fuente, como los datasets históricos de ese dataset fuente, como los subconjuntos preparados directamente para subir a Flourish.
+
+
+##### Etiquetas y metadatos
+
+Al definir un asset o en medio de su ejecución, se pueden asignar etiquetas y metadatos. Las etiquetas son más restrictivas, ya que solamente pueden ser parejas de textos alfanuméricos limitados en longitud. Los metadatos también son parejas clave-valor, pero el valor puede ser de muchos tipos diferentes, por ejemplo pudiendo estar en markdown.
+
+Las etiquetas facilitan la clasificación de los assets, mientras que los metadatos sirven para asociar información extra a un asset, y son visibles en la interfaz gráfica.
+
+Si bien las etiquetas son parejas clave-valor, a veces puede ser de interés asignar una información ignorando la clave. Por ejemplo, si se pretende asignar cero, uno o diversos proyectos a un asset, utilizar etiquetas del estilo "proyecto": "espanya" no es viable porque se necesitarían diversas etiquetas con la misma clave. La solución es emplear labels, que es una forma de referirse a etiquetas en las que el valor es nulo y la única información importante está en la clave. Usaríamos "espanya": "", "catalunya": ""... pudiendo asociar al asset tantos proyectos como sea conveniente.
+
+En este proyecto las etiquetas se han usado para asignarles a los assets la siguiente información:
+
+- Si es histórico o no, mediante la label "historico".
+- Los proyectos asociados, mediante las labels "generico", "espanya", "catalunya", "lleida", "santa_coloma", "tenerife", "icd" y "reus".
+- El ámbito de trabajo: "ambito": "dxvxd".
+
+Las etiquetas de proyecto y de dataset histórico se asginan para cada asset en su definición. La etiqueta de ámbito de trabajo se asigna a todos los assets a través de un archivo defs.yaml, que permite recopilar todos los assets definidos en un directorio y, entre otras funciones, asignarles una etiqueta.
+
+Los metadatos se han utilizado para darle al usuario información relevante sobre el dataset materializado:
+
+- "muestra": tabla en formato markdown con las primeras filas del dataset exportado. En la interfaz se ve correctamente como una tabla.
+- "n_filas": número de filas del dataset exportado.
+- "tamanyo_bytes": tamaño del archivo generado en bytes.
+- "tags": las etiquetas del dataset. Es necesario añadirlas a los metadatos para poder verlas en la interfaz.
+- "ruta": ruta del archivo generado para localizarlo fácilmente con Jupyer Lab.
+
+
+##### Jobs
+
+Los jobs de Dagster permiten, entre otras cosas, materializar fácilmente un subconjunto predeterminado de assets.
+
+Se crean automáticamente, en el momento de cargar las definiciones, un job por cada etiqueta de proyecto, que permite materializar los subconjuntos de las visualizaciones de ese proyecto junto con sus dependencias.
+
+Para actualizar múltiples proyectos simultáneamente sin repetir la materialización de sus dependencias comunes, se pueden materializar desde la pestaña de Lineage de la interfaz, filtrando los proyectos que pertenezcan a la unión de los jobs a actualizar. Por ejemplo: `job:"asset_job_proyecto_catalunya"  or job:"asset_job_proyecto_reus"`. 
+
+
+##### Interfaz gráfica de Dagster
 
 La interfaz de Dagster tiene varias pestañas, accesibles desde un menú lateral.
 
-La pestaña más relevante es **Lineage**. En esta pestaña tenemos dos elementos:
+La pestaña más relevante para el proyecto es **Lineage**. En esta pestaña tenemos dos elementos:
 
 - Por un lado, una lista de todos los assets con un indicador del resultado de su última actualización. Esta lista se puede colpasar.
 
@@ -72,17 +110,29 @@ Tanto en la lista como en el grafo, podemos seleccionar uno o múltiples assets 
 
 Luego, al clicar "Materialize selected", se materializan todos los assets seleccionados.
 
+También podemos usar "Materialize all" para materializar todos los assets que se ven en pantalla.
+
 Una barra de búsqueda permite filtrar los assets que aparecen tanto en la lista como el mapa. Esta barra de búsqueda es muy completa y es fundamental para actualizar varios proyectos o buscar un subconjunto determinado de assets.
 
+La barra de búsqueda permite filtrar según el nombre, las etiquetas, los jobs... Algunos ejemplos de uso:
+- `key:"*f_3*"`: muestra los assets cuyo código o nombre contenga `f_3` (fuente 3).
+- `key:"*v_1_2*"`: muestra los assets correspondientes a visualizaciones con código `v_1_2`.
+- `tag:"historico"`: muestra los assets históricos.
+- `tag:"catalunya"`: muestra los subsets de visualizaciones del proyecto de Cataluña. Nota: no muestra sus dependencias, porque las etiquetas de proyecto se reservan a las visualizaciones.
+- `job:"asset_job_proyecto_catalunya"`: muestra los datasets necesarios para actualizar el proyecto de Cataluña. Esto sí incluye las dependencias (así como los assets con `tag:"catalunya"`).
+- `job:"asset_job_proyecto_catalunya" or job:"asset_job_proyecto_espanya"`: datasets involucrados en lso proyectos de Cataluña o España. Útil para actualizar varios proyectos sin repetir la actualización de dependencias comunes innecesariamente.
 
-### Formato de los datasets
+
+### Formatos y versiones de los datasets
+
+#### Formato de los datasets
 
 Los archivos que se generen a través del Dagster tienen formato TSV (tab-separated values) y extensión de archivo `.tsv`, con codificación `utf-8-sig`, decimales separados mediante coma (`,`) y valores nulos representados por la no presencia de ningún valor (`""`). Este formato es altamente compatible, pudiéndose abrir com un editor de texto, una aplicación de spreadsheets como Google Sheets, Excel o LibreOffice Calc y siendo interpretado por Flourish.
 
 Nota: Flourish solo interpreta correctamente los TSV si tienen la extensión `.tsv`.
 
 
-### Archivos y versiones
+#### Archivos y versiones
 
 Siempre que se materializa un asset, si no hay errores, se genera un nuevo archivo. Este archivo es una nueva versión, que sustituye a la anterior. 
 
@@ -121,6 +171,19 @@ En el caso de los datasets históricos, como se construyen sobre su propia versi
 La solución en este caso es, tras borrar la versión errónea, crear una copia de la última versión correcta y renombrarla con el mismo nombre que tenía la versión errónea. Este nombre se puede ver en los metadatos de Dagster, en "ruta". Se recomienda copiar y no solo renombrar para no comprometer la trazabilidad, y no arriesgarnos a borrar la última copia correcta.
 
 
+### Métodos de descarga
+
+Los datasets fuente se descargan de diversas maneras:
+
+- Mediante API: uso de una API desarrollada por los proveedores del dataset fuente.
+
+- Mediante links de descarga: más sencillo que una API, pero con más riesgo de que deje de funcionar.
+
+- Mediante scraping: flujos de links y payloads que interactúan con la web para simular la interacción del usuario y descargar un dataset filtrado.
+
+- Descarga manual: el usuario debe serguir unas indicaciones para descargar el dataset, que la orquestación usa como input.
+
+
 ### ¿Cómo actualizo los datasets del proyecto?
 
 En esta primera versión, las actualizaciones son asistidas, pero no automáticas en el pleno sentido de la palabra, ya que no se ejecutan automáticamente. El usuario debe comprobar periódicamente si las fuentes se han actualizado, decidir cuándo se realiza la actualización y ejecutarla en ese momento.
@@ -147,7 +210,24 @@ Los pasos manuales que el usuario debe realizar son:
 
 ### ¿Qué hago en caso de error?
 
--> Jupyter Lab
+En caso de error, el primer paso es ver los registros de Dagster. Debería ser fácil localizar un texto de color rojo que indica qué ha sucedido.
+
+- La IA generativa puede ser de gran ayuda para entender y arreglar un error, siempre que se le adjunte el contexto y el código más relevante. Podemos pedirle a la IA que "pida partes específicas del código que considere relevantes", e ir adjuntando.
+
+- Es posible que el error se derive de una característica del dataset no prevista (por ejemplo, que haya cambiado el nombre o el tipo de datos de una columna). Ajustar el código o el dataset de forma manual puede solucionar el error.
+
+- Si no conseguimos entender de dónde sale el error o arreglarlo solo mirando los registros o el dataset de entrada, será convenienten depurar.
+
+Para depurar, hay varias opciones:
+
+- Usar el [Notebook de depuración](./src/debugger.ipynb) desde Jupyter Lab.
+
+    - Este Notebook simplemente incluye una función para importar el output de un asset. Luego, podemos construir el código del asset que falla en el Notebook, paso a paso.
+
+- Usar los Notebooks. Podemos descargar el dataset de entrada del asset que falla, e intentar entender qué sucede paso a paso.
+
+- Usar pdb. Permite abrir una consola interactiva de Python en un punto concreto de la ejecución de un asset. Más información en la documentación de Dagster: [Debugging assets during execution
+](https://dagster.io/docs/guides/log-debug/debugging/debugging-pdb).
 
 
 ### ¿Cómo expando el programa para crear nuevas visualizaciones y datasets?
@@ -155,6 +235,7 @@ Los pasos manuales que el usuario debe realizar son:
 Para entender bien este apartado, se recomienda leer previamente la memoria final del TFG, disponible en [GitHub](https://github.com/ANGELMC113/automatizacion_ibod). Esto permitirá entender mejor la estructura del proyecto, decisiones tomadas y conceptos clave de Dagster.
 
 Como consejo general, la IA generativa puede ser un buen asistente para estos procesos. Es recomendable enviarle este mismo README, algunos ejemplos del código, y pedirle ayuda, ya sea para que nos valide código nuevo o directamente para que nos ayude a generarlo.
+
 
 #### ¿Cómo añado una visualización?
 
@@ -299,6 +380,7 @@ Para crear un nuevo ámbito, se debe crear un nuevo directorio dentro de [dagste
 
 A parte de los .py, hace falta otro archivo: `defs.yaml`. Este archivo asigna la etiqueta "ambito" a todos los assets definidos en la carpeta donde se encuentra (y subcarpetas). Se recomienda copiar el [`defs.yaml` de dxvxm](./src/dagster_ibod/defs/dxvxm/defs.yaml) y cambiar "dxvxm" por el nuevo valor del ámbito (por ejemplo, "datos_x_mayores"). Este valor se asignará automáticamente a la etiqueta "ambito" y facilitará el encontrar los archivos. Si no se crea el nuevo `defs.yaml`, materializar los nuevos assets dará error.
 
+
 #### Subsets recurrentes o territoriales
 
 Una buena parte de las visualizaciones se puede clasificar según el formato de subset como recurrentes o territoriales, y el código necesario para crearlas se ha generalizado y centralizado en [vis_recurrentes.py](./src/dagster_ibod/vis_recurrentes.py) para que sean más fáciles de definir.
@@ -318,6 +400,7 @@ A cada grupo se le asigna un nombre, un nivel y una secuencia de códigos. Ejemp
 Es relevante distinguir entre un GrupoTerritorio y una lista de GrupoTerritorio. 
 
 Se recomienda definir estos grupos en el [catalogo_territorial.py](./src/dagster_ibod/catalogo_territorial.py) si se van a reutilizar en más de una visualización.
+
 
 ##### Subset recurrente 1: Series Anuales Territoriales
 
@@ -395,6 +478,7 @@ Lista de visualizaciones con este formato en la versión inicial (enero de 2027)
     
 
 Nota: en algunas se han hecho pasos extra, como añadir posteriormente una columna con la media de los diversos territorios.
+
 
 ##### Subset recurrente 2: Pivotaje Anual Territorial
 
@@ -501,6 +585,8 @@ Lista de visualizaciones con este formato en la versión inicial (enero de 2027)
 
 ## Getting started
 
+Esta sección venía por defecto, dada por Dagster. Hay que decidir cómo montar el tema de la instalación.
+
 ### Installing dependencies
 
 **Option 1: uv**
@@ -555,6 +641,4 @@ Open http://localhost:3000 in your browser to see the project.
 
 To learn more about this template and Dagster in general:
 
-- [Dagster Documentation](https://docs.dagster.io/)
-- [Dagster University](https://courses.dagster.io/)
-- [Dagster Slack Community](https://dagster.io/slack)
+
