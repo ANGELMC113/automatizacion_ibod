@@ -1,0 +1,91 @@
+# Servicios de Dagster. No publica ningún puerto.
+# Para usarlo en local: docker compose -f compose.yaml -f compose.local.yaml up -d
+#
+# Límites: mem_limit es la RAM máxima y memswap_limit, la suma de RAM y swap.
+# Si son iguales, el servicio no usa swap. El total del proyecto no debe pasar de 2 GB de RAM y 5 GB de swap.
+
+name: ibod
+
+x-dagster: &dagster
+  image: dagster-ibod:${IBOD_VERSION:-local}
+  build:
+    context: .
+    args:
+      IBOD_UID: ${IBOD_UID:-1000}
+      IBOD_GID: ${IBOD_GID:-1000}
+  init: true
+  restart: unless-stopped
+  environment:
+    # Hora de los nombres de archivo y de los registros
+    TZ: Europe/Madrid
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+x-instancia: &instancia
+  - dagster_home:/opt/dagster_home
+  - ./deploy/dagster.yaml:/opt/dagster_home/dagster.yaml:ro
+  - ./deploy/workspace.yaml:/opt/dagster/workspace.yaml:ro
+
+services:
+  # Carga las definiciones y ejecuta los assets. Es el único que necesita el código y los datos
+  dagster-code:
+    <<: *dagster
+    command: >-
+      dagster code-server start --host 0.0.0.0 --port 4000
+      --module-name dagster_ibod.definitions --location-name dagster-ibod
+    volumes:
+      - dagster_home:/opt/dagster_home
+      - ./deploy/dagster.yaml:/opt/dagster_home/dagster.yaml:ro
+      - ./src:/app/src
+      - ./config:/app/config
+      # Si data/ no existe, falla con un aviso en lugar de crearla con dueño root
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false
+    mem_limit: 1200m
+    memswap_limit: 5296m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 4000), 3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+      start_interval: 3s
+
+  # Interfaz web
+  dagster-webserver:
+    <<: *dagster
+    command: dagster-webserver --host 0.0.0.0 --port 3000 --workspace /opt/dagster/workspace.yaml
+    volumes: *instancia
+    depends_on:
+      dagster-code:
+        condition: service_healthy
+    mem_limit: 256m
+    memswap_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 3s
+
+  # Cola de ejecuciones, automatizaciones y vigilancia
+  dagster-daemon:
+    <<: *dagster
+    command: dagster-daemon run --workspace /opt/dagster/workspace.yaml
+    volumes: *instancia
+    depends_on:
+      dagster-code:
+        condition: service_healthy
+    mem_limit: 192m
+    memswap_limit: 192m
+
+volumes:
+  # Historial de Dagster. "docker compose down -v" lo borra
+  dagster_home:

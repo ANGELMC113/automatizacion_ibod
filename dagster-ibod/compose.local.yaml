@@ -1,0 +1,7 @@
+# Solo para probar en un ordenador: publica Dagster sin autenticación en http://localhost:3000
+# No usar en el servidor.
+
+services:
+  dagster-webserver:
+    ports:
+      - "127.0.0.1:${DAGSTER_PORT:-3000}:3000"

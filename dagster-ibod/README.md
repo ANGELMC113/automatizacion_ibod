@@ -587,13 +587,19 @@ Lista de visualizaciones con este formato en la versión inicial (enero de 2027)
 
 Estas indicaciones sirven para usar el programa en el mismo dispositivo en el que se instala (sistemas Linux), y no en un servidor. Esta sección aún está en construcción.
 
-### Requisitos
+Hay dos formas de ejecutarlo. Solo hace falta seguir una:
 
-- Haber clonado el repositorio, como indica el [README principal](../README.md#puesta-en-marcha).
+- **[Opción A. Modo de desarrollo](#opción-a-modo-de-desarrollo-dg-dev)**: sin Docker. Es la más cómoda para crear o modificar automatizaciones. Incluye Jupyter Lab.
 
-- [uv](https://docs.astral.sh/uv/getting-started/installation/). Gestiona las dependencias y la versión de Python (3.12).
+- **[Opción B. Docker](#opción-b-docker)**: los mismos servicios que tendrá el servidor. De momento incluye solo Dagster.
 
-### 1. Definir DAGSTER_HOME
+En ambos casos, antes hay que haber clonado el repositorio, como indica el [README principal](../README.md#puesta-en-marcha).
+
+### Opción A. Modo de desarrollo (`dg dev`)
+
+**Requisito:** [uv](https://docs.astral.sh/uv/getting-started/installation/). Gestiona las dependencias y la versión de Python (3.12).
+
+#### 1. Definir DAGSTER_HOME
 
 Es la carpeta donde Dagster guarda el historial. Sin esta variable, los datos no persisten entre ejecuciones.
 
@@ -607,7 +613,7 @@ Es la carpeta donde Dagster guarda el historial. Sin esta variable, los datos no
 
 3. Reiniciar la terminal.
 
-### 2. Instalar las dependencias
+#### 2. Instalar las dependencias
 
 1. Abrir una terminal en la carpeta `dagster-ibod`.
 
@@ -615,7 +621,7 @@ Es la carpeta donde Dagster guarda el historial. Sin esta variable, los datos no
 
 Las dependencias se declaran en [pyproject.toml](./pyproject.toml). Para añadir una, usar `uv add nombre` y subir a git los cambios de `pyproject.toml` y `uv.lock`.
 
-### 3. Ejecutar
+#### 3. Ejecutar
 
 Los comandos se ejecutan en la carpeta `dagster-ibod`. Con `uv run` no hace falta activar el entorno virtual.
 
@@ -634,3 +640,24 @@ Los comandos se ejecutan en la carpeta `dagster-ibod`. Con `uv run` no hace falt
 2. Abrir `localhost:8888` en un navegador para ver la interfaz.
 
 Nota: es posible que los puertos sean distintos si esos están ocupados.
+
+### Opción B. Docker
+
+**Requisito:** Docker con Compose. No hacen falta uv ni `DAGSTER_HOME`.
+
+1. Crear la carpeta `data` dentro de `dagster-ibod` si no existe.
+
+2. Usar `docker compose -f compose.yaml -f compose.local.yaml up -d --build`. La primera vez tarda unos minutos.
+
+3. Abrir `localhost:3000` en un navegador para ver la interfaz.
+
+    - Si el puerto está ocupado, añadir `DAGSTER_PORT=3001` (u otro) delante del comando.
+
+Para pararlo, usar `docker compose -f compose.yaml -f compose.local.yaml down`. El historial se conserva, salvo si se añade `-v`, que lo borra.
+
+- El historial es distinto del que se usa sin Docker. Los datos de `data` son los mismos.
+    - Es decir, cambiar la forma de ejecución puede cambiar qué datasets aparecen materializados en la interfaz.
+
+- Los cambios en `src` y `config` se aplican en la siguiente ejecución. Si se añade un asset, hay que pulsar «Reload definitions». Si cambian las dependencias, hay que repetir el paso 2.
+
+- Si una ejecución se queda a medias porque se ha reiniciado Docker, Dagster la da por fallida al cabo de 3 horas. Se puede cancelar antes desde la interfaz.

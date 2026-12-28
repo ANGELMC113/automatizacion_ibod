@@ -42,6 +42,7 @@ directory_type = "project"
 
 [tool.dg.project]
 root_module = "dagster_ibod"
+code_location_name = "dagster-ibod"
 registry_modules = [
     "dagster_ibod.components.*",
 ]

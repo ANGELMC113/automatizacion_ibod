@@ -1,0 +1,14 @@
+# Configuración de Dagster en Docker. En local, sin Docker, se usa .dagster/dagster.yaml
+
+telemetry:
+  enabled: false
+
+# Una ejecución a la vez, para no superar la memoria del servidor
+run_queue:
+  max_concurrent_runs: 1
+
+# Si el servidor se reinicia a mitad de una ejecución, Dagster no se entera y la cola quedaría bloqueada.
+# Pasado este tiempo (3 horas) la da por fallida
+run_monitoring:
+  enabled: true
+  max_runtime_seconds: 10800

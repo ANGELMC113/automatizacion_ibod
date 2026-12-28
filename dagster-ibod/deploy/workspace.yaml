@@ -1,0 +1,7 @@
+# Dónde encuentran el código la interfaz y el daemon
+
+load_from:
+  - grpc_server:
+      host: dagster-code
+      port: 4000
+      location_name: dagster-ibod
