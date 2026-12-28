@@ -1,31 +1,40 @@
 [project]
-name = "dagster_ibod"
-requires-python = ">=3.10,<3.15"
+name = "dagster-ibod"
 version = "0.1.0"
+description = "Orquestación de datasets de la Iniciativa Barcelona Open Data"
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "beautifulsoup4>=4.15.0",
     "ckanapi>=4.11",
     "dagster==1.13.26",
-    "dagster-dg-cli>=1.13.26",
-    "dagster-webserver>=1.13.26",
+    "dagster-dg-cli==1.13.26",
+    "dagster-webserver==1.13.26",
     "geopandas>=1.2.0",
+    "numpy>=2.0",
+    "openpyxl>=3.1.5",          # Lectura de .xlsx con pandas
     "pandas>=3.0.6",
     "python-dateutil>=2.9.0",
     "python-dotenv>=1.2.4",
     "requests>=2.34.2",
+    "tabulate>=0.9.0",          # DataFrame.to_markdown
 ]
 
 [dependency-groups]
-dev = [
-    "dagster-dg-cli",
-    "dagster-webserver",
+# Editor de archivos y los notebooks de src/notebooks
+jupyter = [
+    "ipykernel>=7.4.0",
+    "jupyterlab>=4.6.4",
 ]
+
+[tool.uv]
+default-groups = ["jupyter"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
+packages = ["src/dagster_ibod"]
 force-include = { "pyproject.toml" = "pyproject.toml" }
 
 [tool.dg]
@@ -36,5 +45,3 @@ root_module = "dagster_ibod"
 registry_modules = [
     "dagster_ibod.components.*",
 ]
-
-

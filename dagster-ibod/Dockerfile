@@ -9,7 +9,7 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 COPY src ./src
-COPY parametros_ejecucion.toml ./
+COPY config ./config
 
 # Instala el paquete y sus dependencias declaradas en pyproject.toml
 RUN pip install --upgrade pip \

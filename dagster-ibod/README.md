@@ -1,4 +1,4 @@
-# dagster_ibod
+# dagster-ibod
 
 Esta parte del proyecto de [Automatización IBOD](../README.md) es la de **orquestación**.
 
@@ -68,7 +68,7 @@ En este proyecto las etiquetas se han usado para asignarles a los assets la sigu
 
 - Si es histórico o no, mediante la label "historico".
 - Los proyectos asociados, mediante las labels "generico", "espanya", "catalunya", "lleida", "santa_coloma", "tenerife", "icd" y "reus".
-- El ámbito de trabajo: "ambito": "dxvxd".
+- El ámbito de trabajo: "ambito": "dxvxm".
 
 Las etiquetas de proyecto y de dataset histórico se asginan para cada asset en su definición. La etiqueta de ámbito de trabajo se asigna a todos los assets a través de un archivo defs.yaml, que permite recopilar todos los assets definidos en un directorio y, entre otras funciones, asignarles una etiqueta.
 
@@ -220,7 +220,7 @@ En caso de error, el primer paso es ver los registros de Dagster. Debería ser f
 
 Para depurar, hay varias opciones:
 
-- Usar el [Notebook de depuración](./src/debugger.ipynb) desde Jupyter Lab.
+- Usar el [Notebook de depuración](./src/notebooks/debugger.ipynb) desde Jupyter Lab.
 
     - Este Notebook simplemente incluye una función para importar el output de un asset. Luego, podemos construir el código del asset que falla en el Notebook, paso a paso.
 
@@ -374,9 +374,9 @@ Para procesar nuevos datos, se recomeinda emplear la función `limpieza_inicial`
 
 El ámbito de trabajo permite distinguir fácilmente los datasets, estructurando tanto el código en Python como los archivos de entrada y salida.
 
-En la versión inicial, solo hay un ámbito de trabajo: "dxvxm". Todos los archivos .py están en el directorio de este ámbito: [dagster_ibod/src/dagster_ibod/defs/dxvxm/](./src/dagster_ibod/defs/dxvxm/).
+En la versión inicial, solo hay un ámbito de trabajo: "dxvxm". Todos los archivos .py están en el directorio de este ámbito: [dagster-ibod/src/dagster_ibod/defs/dxvxm/](./src/dagster_ibod/defs/dxvxm/).
 
-Para crear un nuevo ámbito, se debe crear un nuevo directorio dentro de [dagster_ibod/src/dagster_ibod/defs/](./src/dagster_ibod/defs/). Aquí se deben crear los archivos .py en los que se definirán los nuevos datasets y visualizaciones. Es muy recomendable seguir la estructura de subcarpetas usada para dxvxm, en la que cada fuente tiene su propia subcarpeta y cada dataset fuente su propio archivo .py. Esto facilita la escalabilidad.
+Para crear un nuevo ámbito, se debe crear un nuevo directorio dentro de [dagster-ibod/src/dagster_ibod/defs/](./src/dagster_ibod/defs/). Aquí se deben crear los archivos .py en los que se definirán los nuevos datasets y visualizaciones. Es muy recomendable seguir la estructura de subcarpetas usada para dxvxm, en la que cada fuente tiene su propia subcarpeta y cada dataset fuente su propio archivo .py. Esto facilita la escalabilidad.
 
 A parte de los .py, hace falta otro archivo: `defs.yaml`. Este archivo asigna la etiqueta "ambito" a todos los assets definidos en la carpeta donde se encuentra (y subcarpetas). Se recomienda copiar el [`defs.yaml` de dxvxm](./src/dagster_ibod/defs/dxvxm/defs.yaml) y cambiar "dxvxm" por el nuevo valor del ámbito (por ejemplo, "datos_x_mayores"). Este valor se asignará automáticamente a la etiqueta "ambito" y facilitará el encontrar los archivos. Si no se crea el nuevo `defs.yaml`, materializar los nuevos assets dará error.
 
@@ -583,62 +583,54 @@ Lista de visualizaciones con este formato en la versión inicial (enero de 2027)
     - v_1_4_3__usuarias_atenpro_millon_mujeres_prov__esp
 
 
-## Getting started
+## Instalación y ejecución
 
-Esta sección venía por defecto, dada por Dagster. Hay que decidir cómo montar el tema de la instalación.
+Estas indicaciones sirven para usar el programa en el mismo dispositivo en el que se instala (sistemas Linux), y no en un servidor. Esta sección aún está en construcción.
 
-### Installing dependencies
+### Requisitos
 
-**Option 1: uv**
+- Haber clonado el repositorio, como indica el [README principal](../README.md#puesta-en-marcha).
 
-Ensure [`uv`](https://docs.astral.sh/uv/) is installed following their [official documentation](https://docs.astral.sh/uv/getting-started/installation/).
+- [uv](https://docs.astral.sh/uv/getting-started/installation/). Gestiona las dependencias y la versión de Python (3.12).
 
-Create a virtual environment, and install the required dependencies using _sync_:
+### 1. Definir DAGSTER_HOME
 
-```bash
-uv sync
-```
+Es la carpeta donde Dagster guarda el historial. Sin esta variable, los datos no persisten entre ejecuciones.
 
-Then, activate the virtual environment:
+1. Copiar el path absoluto a la carpeta `dagster-ibod/.dagster` del proyecto. Este path depende de dónde hayamos puesto el proyecto.
 
-| OS | Command |
-| --- | --- |
-| MacOS | ```source .venv/bin/activate``` |
-| Windows | ```.venv\Scripts\activate``` |
+    - Si la carpeta no existe, se debe crear.
 
-**Option 2: pip**
+2. En el archivo `~/.bashrc` añadir `export DAGSTER_HOME=path` donde `path` es el path copiado en el paso anterior.
 
-Install the python dependencies with [pip](https://pypi.org/project/pip/):
+    - Si este archivo no existe, se debe crear.
 
-```bash
-python3 -m venv .venv
-```
+3. Reiniciar la terminal.
 
-Then activate the virtual environment:
+### 2. Instalar las dependencias
 
-| OS | Command |
-| --- | --- |
-| MacOS | ```source .venv/bin/activate``` |
-| Windows | ```.venv\Scripts\activate``` |
+1. Abrir una terminal en la carpeta `dagster-ibod`.
 
-Install the required dependencies:
+2. Usar `uv sync`. Crea el entorno virtual en `dagster-ibod/.venv` e instala las versiones exactas fijadas en `uv.lock`. Incluye Jupyter Lab.
 
-```bash
-pip install -e ".[dev]"
-```
+Las dependencias se declaran en [pyproject.toml](./pyproject.toml). Para añadir una, usar `uv add nombre` y subir a git los cambios de `pyproject.toml` y `uv.lock`.
 
-### Running Dagster
+### 3. Ejecutar
 
-Start the Dagster UI web server:
+Los comandos se ejecutan en la carpeta `dagster-ibod`. Con `uv run` no hace falta activar el entorno virtual.
 
-```bash
-dg dev
-```
+**Dagster:**
 
-Open http://localhost:3000 in your browser to see the project.
+1. Usar `uv run dg dev`.
 
-## Learn more
+2. Comprobar que Dagster dice este mensaje: `All component YAML validated successfully.`
 
-To learn more about this template and Dagster in general:
+3. Abrir `localhost:3000` en un navegador para ver la interfaz.
 
+**Jupyter Lab:**
 
+1. Usar `uv run jupyter lab`.
+
+2. Abrir `localhost:8888` en un navegador para ver la interfaz.
+
+Nota: es posible que los puertos sean distintos si esos están ocupados.

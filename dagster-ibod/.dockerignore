@@ -1,8 +1,18 @@
+# Secretos
+.env
+
+# Datos y estado (se montan como volúmenes)
+data/
+.dagster/
+
+# Entornos y cachés
 .venv/
-__pycache__/
-*.pyc
-.git/
-.pytest_cache/
-tests/
-*.log
+**/__pycache__/
+**/*.pyc
 **/.ipynb_checkpoints/
+.pytest_cache/
+*.log
+
+# No hace falta en la imagen
+.git/
+tests/

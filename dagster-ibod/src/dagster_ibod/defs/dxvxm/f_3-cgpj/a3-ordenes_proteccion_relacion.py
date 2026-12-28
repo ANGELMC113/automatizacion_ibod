@@ -21,7 +21,7 @@ FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__
 
 MODO_MANUAL = False # TODO: testear modo manual
 
-PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_3_3-menores_victimas_raw.csv"
+PATH_DATASET = PATH_DATA_DXVXM_INPUT / "f_3_3-menores_victimas_raw.csv"
 
 ANYO_INICIO_BBDD_CGPJ_JVM = 2005
 """Antes de este año, todos los valores son 0 (a fecha de diciembre de 2026)."""

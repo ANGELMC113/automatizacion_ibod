@@ -1,0 +1,32 @@
+# Entorno de los notebooks de análisis (solo en local, Python 3.12).
+# El entorno de Dagster es independiente: dagster-ibod/pyproject.toml
+
+# Jupyter
+ipykernel>=7.4.0
+jupyterlab>=4.6.4
+
+# Datos
+geopandas>=1.2.0
+numpy>=2.0
+openpyxl>=3.1.5
+pandas>=3.0.6
+pyjstat>=2.4.0
+pyproj
+rapidfuzz
+shapely
+
+# Descargas
+beautifulsoup4>=4.15.0
+ckanapi>=4.11
+lxml
+python-dateutil>=2.9.0
+python-dotenv>=1.2.4
+requests>=2.34.2
+
+# Gráficos
+altair
+matplotlib
+
+# Solo para testeos extra en f_3-cgpj/n0-cgpj-bbdd.ipynb. Ocupan varios GB: descomentar si hacen falta.
+# torch
+# transformers

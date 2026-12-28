@@ -14,7 +14,7 @@ from dagster_ibod.asset_imports import *
 
 # Descarga manual ______________________________________________________________________________________________
 
-PATH_INPUT_HTML = PATH_DATA_DXVXD_INPUT_PEMANENTE / "bbdd_cgpj"
+PATH_INPUT_HTML = PATH_DATA_DXVXM_INPUT_PERMANENTE / "bbdd_cgpj"
 
 def load_html_file(path: Path, encoding: str = "utf-8") -> str:
     """Lee un archivo HTML y lo devuelve como string."""

@@ -16,7 +16,7 @@ from typing import Iterator
 
 # Configuración de la automatización ___________________________________________________________________________
 
-TOML_PATH = Path(__file__).resolve().parents[2] / "parametros_ejecucion.toml"
+TOML_PATH = Path(__file__).resolve().parents[2] / "config" / "parametros_ejecucion.toml"
 
 """
 Cada año, se debe:
@@ -24,9 +24,9 @@ Cada año, se debe:
 1. Crear una nueva carpeta dentro de data/input (PATH_DATA_INPUT)
     con los datos de entrada para el año objetivo.
 
-2. Poner el nombre de la carpeta en parametros_ejecucion.toml.
+2. Poner el nombre de la carpeta en config/parametros_ejecucion.toml.
 
-3. Poner las fechas de actualización en parametros_ejecucion.toml.
+3. Poner las fechas de actualización en config/parametros_ejecucion.toml.
     - Una fecha por defecto para todos los datasets.
     - Posibilidad de asignar fechas en concreto a cada dataset.
 """
@@ -43,7 +43,7 @@ class FechasDataset:
 
 @dataclass(frozen=True)
 class ParametrosToml:
-    """Objeto que guarda los parámetros de parametros_ejecucion.toml:
+    """Objeto que guarda los parámetros de config/parametros_ejecucion.toml:
     - Valores generales (carpeta de entrada y fechas por defecto)
     - Overrides de fechas por dataset."""
     carpeta_input: str
@@ -153,9 +153,9 @@ Para que se puedan generar archivos, un datset debe tener la etiqueta "proyecto"
 En cada carpeta con archivos con assets (por ejemplo src/dagster_ibod/defs/dxvxm) debe haber un
 archivo defs.yaml que asigne la etiqueta "proyecto" correcta a todos los assets."""
 
-# dxvxd
-PATH_DATA_DXVXD_INPUT = Path(PATH_DATA / "dxvxd" / "input" / PARAMETROS_TOML.carpeta_input)
-PATH_DATA_DXVXD_INPUT_PEMANENTE = Path(PATH_DATA / "dxvxd" / "input" / "permanente")
+# dxvxm
+PATH_DATA_DXVXM_INPUT = Path(PATH_DATA / "dxvxm" / "input" / PARAMETROS_TOML.carpeta_input)
+PATH_DATA_DXVXM_INPUT_PERMANENTE = Path(PATH_DATA / "dxvxm" / "input" / "permanente")
 
 # Otras
 

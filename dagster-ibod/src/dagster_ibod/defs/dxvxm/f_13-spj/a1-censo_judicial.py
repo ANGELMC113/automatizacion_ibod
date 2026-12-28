@@ -11,7 +11,7 @@ from dagster_ibod.asset_imports import *
 
 # Descarga manual ______________________________________________________________________________________________
 
-PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_13_1-censo_judicial.xlsx"
+PATH_DATASET = PATH_DATA_DXVXM_INPUT / "f_13_1-censo_judicial.xlsx"
 
 COLUMNAS_NECESARIAS = [COD_CCAA, COD_PROV, COD_PJUD, COD_MUNI]
 

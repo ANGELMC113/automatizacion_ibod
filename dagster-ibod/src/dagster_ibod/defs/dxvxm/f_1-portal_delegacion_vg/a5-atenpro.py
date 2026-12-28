@@ -20,7 +20,7 @@ from .utils_pdvg import (
 
 FECHAS_ACTUALIZACION: FechasDataset = fechas_actualizacion_dataset(Path(__file__).stem)
 
-PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_1_5-atenpro_raw.csv"
+PATH_DATASET = PATH_DATA_DXVXM_INPUT / "f_1_5-atenpro_raw.csv"
 
 COLUMNAS_NECESARIAS = [CCAA, PROV, ANYO, USUARIAS]
 

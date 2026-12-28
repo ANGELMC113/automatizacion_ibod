@@ -8,6 +8,26 @@ Antes de crear automatizaciones en Dagster, se recomienda utilizar Notebooks par
 
 - Posteriormente, gran parte del código se puede reaprovechar en Dagster.
 
+## Instalación
+
+Los notebooks solo se usan en local y tienen su propio entorno virtual, separado del de Dagster. Hace falta Python 3.12.
+
+Antes hay que clonar o, en su defecto, descargar el repositorio, como indica el [README principal](../README.md#puesta-en-marcha).
+
+En la carpeta `notebooks`:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Podemos usar el IDE que queramos o ejecutar `jupyter lab` y acceder a `localhost:8888`.
+
+- Nota: es posible que el puerto sea distinto si `8888` está ocupado.
+
+El notebook `n0-cgpj-bbdd.ipynb`, en unas secciones de pruebas con modelos de IA, usa además `torch` y `transformers`. Ocupan varios GB, así que están comentados en [requirements.txt](./requirements.txt). Solo se recomienda instalar estas dependencias si se pretende hacer pruebas con modelos de machine learning.
+
 ## Organización
 
 Se organizan en carpetas por áreas de trabajo, subcarpetas por fuente y archivos por datasets fuente.

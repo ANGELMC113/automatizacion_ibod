@@ -10,7 +10,7 @@ from dagster_ibod.asset_imports import *
 
 # Descarga manual ______________________________________________________________________________________________
 
-PATH_DATASET = PATH_DATA_DXVXD_INPUT / "f_6_2-prov_ambi_coma_muni_raw.csv"
+PATH_DATASET = PATH_DATA_DXVXM_INPUT / "f_6_2-prov_ambi_coma_muni_raw.csv"
 
 COLUMNAS_NECESARIAS = [
     PROV_CAT, COD_PROV_CAT,
