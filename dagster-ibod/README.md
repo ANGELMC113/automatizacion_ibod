@@ -7,12 +7,12 @@ Esta parte del proyecto de [Automatización IBOD](../README.md) es la de **orque
 
 A continuación se da la información necesaria para utilizar el programa de forma básica (ejecutarlo) y expandirlo con nuevas automatizaciones.
 
-Para entender conceptos más técnicos y ver decisiones de diseño, así como para expandir el desarrollo de la orquestación más allá de simplemente añadir datasets, se recomienda consultar [dev.md](./dev.md).
+Para entender conceptos más técnicos y ver decisiones de diseño, así como para expandir el desarrollo de la orquestación más allá de simplemente añadir datasets, se recomienda consultar [DESARROLLO.md](./DESARROLLO.md).
 
 
 ### Conceptos básicos
 
-Para actualizar los datasets se utilizan dos programas instalados en el servidor de IBOD (hosting en Hetzner): Jupyter Lab y Dagster.
+Para actualizar los datasets se utilizan dos programas: Dagster y, opcionalmente, Jupyter Lab.
 
 
 #### Jupyter Lab
@@ -22,6 +22,7 @@ Jupyter Lab es un programa que proporciona un gestor de archivos, un editor de c
 Permite, entre otras funciones:
 
 - Subir y descargar datasets a o del servidor.
+    - Esto no es necesario para la ejecución de Dagster en local, pero es útil si se despliega en un servidor.
 
 - Ver y editar archivos en varios formatos, incluyendo datasets en .csv o .tsv, scripts de Python (.py) y notebooks (.ipynb).
 
@@ -365,7 +366,7 @@ Si es necesario, también se pueden añadir códigos o grupos territoriales nuev
 
 Las constantes definidas en [columns.py](./src/dagster_ibod/columns.py) y [/catalogo_territorial.py](./src/dagster_ibod/catalogo_territorial.py) estarán disponibles en todos los archivos .py en los que se incluya `from dagster_ibod.asset_imports import *`.
 
-Para procesar nuevos datos, se recomienda emplear la función `limpieza_inicial`, que transforma algunos valores en NaN y aplica el `schema matching`. Más información en [dev.md](./dev.md).
+Para procesar nuevos datos, se recomienda emplear la función `limpieza_inicial`, que transforma algunos valores en NaN y aplica el `schema matching`. Más información en [DESARROLLO.md](./DESARROLLO.md).
 
 
 #### ¿Cómo añado un nuevo ámbito de trabajo?
@@ -583,19 +584,119 @@ Lista de visualizaciones con este formato en la versión inicial (enero de 2027)
 
 ## Instalación y ejecución
 
-Estas indicaciones sirven para usar el programa en el mismo dispositivo en el que se instala (sistemas Linux). Para instalarlo en un servidor, seguir [DESPLIEGUE.md](./DESPLIEGUE.md).
+Por ahora, el programa se ejecuta en local: cada persona lo instala en su ordenador, y los datos y el historial se comparten con un archivo `.zip`. El despliegue en un servidor queda para más adelante y está documentado en [DESPLIEGUE.md](./DESPLIEGUE.md).
 
-Hay dos formas de ejecutarlo. Solo hace falta seguir una:
+Hay tres formas de ejecutarlo. Solo hace falta seguir una:
 
-- **[Opción A. Modo de desarrollo](#opción-a-modo-de-desarrollo-dg-dev)**: sin Docker. Es la más cómoda para crear o modificar automatizaciones. Incluye Jupyter Lab.
+- **[Opción A. Comando `ibod`](#opción-a-comando-ibod-recomendada)** (recomendada): abre Dagster y Jupyter Lab, y permite compartir los datos.
 
-- **[Opción B. Docker](#opción-b-docker)**: los mismos servicios que tendrá el servidor, Dagster y Jupyter Lab, con acceso mediante contraseña y código 2FA.
+- **[Opción B. Modo de desarrollo](#opción-b-modo-de-desarrollo-dg-dev)**: lo mismo, paso a paso.
 
-En ambos casos, antes hay que haber clonado el repositorio, como indica el [README principal](../README.md#puesta-en-marcha).
+- **[Opción C. Docker](#opción-c-docker)**: los mismos servicios que tendrá el servidor, con acceso mediante contraseña y código 2FA.
 
-### Opción A. Modo de desarrollo (`dg dev`)
+
+### Limitaciones de la ejecución en local
+
+- **Se trabaja por turnos.** Dos historiales no se pueden juntar. Si dos personas ejecutan a la vez, el trabajo de una de las dos se pierde.
+
+- El ordenador debe seguir encendido mientras se ejecuta una actualización.
+
+- El proyecto no debe estar en una carpeta **sincronizada** (Google Drive, OneDrive, Dropbox...). El historial se podría dañar.
+    - Nota: no es lo mismo una carpeta sincronizada que una carpeta normal compartida en la nube.
+
+- La descarga completa del registro del SIAD necesita unos 4 GB de memoria libre.
+
+- **Sistemas compatibles:** Linux, Windows de 64 bits (no ARM) y macOS 14 o posterior. En los Mac con procesador Intel debería funcionar, pero sin garantía.
+
+    - Por ahora solo se ha probado en Linux.
+
+- **En Windows**, el proyecto debe estar preferiblemente en una carpeta con una ruta corta, como `C:\ibod`. Los nombres de los datasets son largos y Windows limita la longitud de las rutas (aunque debería haber margen suficiente).
+
+
+### Opción A. Comando `ibod` (recomendada)
+
+
+#### 1. Instalar
+
+1. Instalar [uv](https://docs.astral.sh/uv/getting-started/installation/). Gestiona las dependencias y la versión de Python (3.12).
+
+2. Clonar el repositorio, como indica el [README principal](../README.md#puesta-en-marcha).
+
+3. Abrir una terminal en la carpeta `dagster-ibod` y usar `uv sync`. La primera vez tarda unos minutos.
+
+
+#### 2. Ejecutar
+
+1. En la carpeta `dagster-ibod`, usar `uv run ibod`.
+
+2. Abrir en un navegador las dos direcciones que aparecen en la terminal: una es la de Dagster y la otra, la de Jupyter Lab.
+
+3. Para cerrarlos, pulsar Ctrl+C en la terminal.
+
+| Comando | Qué hace |
+| --- | --- |
+| `uv run ibod` | Abre Dagster y Jupyter Lab |
+| `uv run ibod exportar` | Guarda los datos y el historial en un `.zip` con la fecha |
+| `uv run ibod importar ARCHIVO.zip` | Sustituye los datos y el historial por los del `.zip` |
+| `uv run ibod limpiar ARCHIVO.zip` | Crea otro `.zip` solo con las últimas versiones de cada dataset |
+
+- Si un puerto está ocupado, se puede elegir otro: `uv run ibod --puerto-dagster 3001 --puerto-jupyter 8889`.
+
+- Para exportar e importar, Dagster debe estar cerrado. Tras cerrarlo, la comprobación puede tardar hasta 45 segundos.
+
+
+#### 3. Compartir los datos y el historial
+
+El `.zip` contiene las carpetas `data` (datasets de entrada y resultados) y `.dagster` (historial). No incluye los parámetros ni el código.
+
+1. Descargar de Google Drive el `.zip` con la fecha más reciente y avisar al equipo de que se va a trabajar con él.
+
+2. Ajustar los parámetros de la actualización en [parametros_ejecucion.toml](./config/parametros_ejecucion.toml): las fechas y la carpeta de entrada (`carpeta_input`).
+
+3. Usar `uv run ibod importar ARCHIVO.zip`, con la ruta al `.zip` descargado.
+
+    - Crea la carpeta de entrada elegida, si no existe, y muestra dónde está.
+
+    - Los datos y el historial que hubiera antes se guardan en `copias`. Se pueden borrar cuando ya no hagan falta.
+
+    - Si la carpeta de entrada elegida ya tenía archivos, se mantienen. Si alguno también está en el `.zip` con otro contenido, se usa el del `.zip` y se avisa.
+
+4. Copiar los datasets de descarga manual a la carpeta de entrada.
+
+5. Usar `uv run ibod` y ejecutar la actualización.
+
+6. Cerrar con Ctrl+C y usar `uv run ibod exportar`. El `.zip` se crea en la carpeta `dagster-ibod`.
+
+7. Subir el `.zip` a Google Drive y avisar al equipo de que ya está disponible.
+
+Importante:
+
+- Importar solo archivos `.zip` creados por el equipo.
+
+- Google Drive no muestra los datos que hay dentro de un `.zip`. Si se quiere consultar allí algún dataset, hay que subirlo también aparte.
+
+
+#### 4. Limpiar versiones antiguas
+
+Cada ejecución crea versiones nuevas y no borra las anteriores, así que el `.zip` va creciendo. Cuando ocupe demasiado:
+
+1. Guardar el `.zip` completo en Google Drive como copia de seguridad, en una carpeta aparte.
+
+2. Usar `uv run ibod limpiar ARCHIVO.zip`. Crea `ARCHIVO_limpio.zip` y no modifica el original.
+
+    - Deja las 2 últimas versiones de cada dataset: la actual y la anterior, por si hay que compararlas o volver atrás. Para dejar otra cantidad, añadir `--versiones N`.
+
+    - Mantiene siempre los datasets de entrada, el historial y el último resultado de cada asset.
+
+3. Importar el `.zip` limpio y seguir trabajando con él.
+
+
+### Opción B. Modo de desarrollo (`dg dev`)
+
+Hace lo mismo que la opción A, pero hay que definir `DAGSTER_HOME` a mano y abrir Jupyter Lab por separado.
 
 **Requisito:** [uv](https://docs.astral.sh/uv/getting-started/installation/). Gestiona las dependencias y la versión de Python (3.12).
+
 
 #### 1. Definir DAGSTER_HOME
 
@@ -605,11 +706,14 @@ Es la carpeta donde Dagster guarda el historial. Sin esta variable, los datos no
 
     - Si la carpeta no existe, se debe crear.
 
-2. En el archivo `~/.bashrc` añadir `export DAGSTER_HOME=path` donde `path` es el path copiado en el paso anterior.
+2. En Linux, en el archivo `~/.bashrc` añadir `export DAGSTER_HOME=path` donde `path` es el path copiado en el paso anterior.
 
     - Si este archivo no existe, se debe crear.
 
+    - En macOS, el archivo es `~/.zshrc`. En Windows, usar `setx DAGSTER_HOME "path"` en la terminal.
+
 3. Reiniciar la terminal.
+
 
 #### 2. Instalar las dependencias
 
@@ -618,6 +722,7 @@ Es la carpeta donde Dagster guarda el historial. Sin esta variable, los datos no
 2. Usar `uv sync`. Crea el entorno virtual en `dagster-ibod/.venv` e instala las versiones exactas fijadas en `uv.lock`. Incluye Jupyter Lab.
 
 Las dependencias se declaran en [pyproject.toml](./pyproject.toml). Para añadir una, usar `uv add nombre` y subir a git los cambios de `pyproject.toml` y `uv.lock`.
+
 
 #### 3. Ejecutar
 
@@ -639,7 +744,10 @@ Los comandos se ejecutan en la carpeta `dagster-ibod`. Con `uv run` no hace falt
 
 Nota: es posible que los puertos sean distintos si esos están ocupados.
 
-### Opción B. Docker
+
+### Opción C. Docker
+
+Sirve para probar en un ordenador el despliegue preparado para el servidor.
 
 **Requisito:** Docker con Compose. No hacen falta uv ni `DAGSTER_HOME`.
 
@@ -665,7 +773,7 @@ Nota: es posible que los puertos sean distintos si esos están ocupados.
 
 Para pararlo, usar `docker compose -f compose.yaml -f compose.local.yaml down`. El historial y la cuenta se conservan, salvo si se añade `-v`, que borra el historial y el código 2FA. En ese caso, crear otro con `./deploy/cuenta.sh 2fa`.
 
-- El historial es distinto del que se usa sin Docker. Los datos de `data` son los mismos.
+- El historial es distinto del que se usa sin Docker, así que `uv run ibod exportar` no lo incluye. Los datos de `data` son los mismos.
     - Es decir, cambiar la forma de ejecución puede cambiar qué datasets aparecen materializados en la interfaz.
 
 - Los cambios en `src` y `config` se aplican en la siguiente ejecución. Si se añade un asset, hay que pulsar «Reload definitions». Si cambian las dependencias, hay que repetir el paso 3.
@@ -689,3 +797,22 @@ Para pararlo, usar `docker compose -f compose.yaml -f compose.local.yaml down`. 
 - La sesión dura 12 horas, o 2 sin actividad. También se cierra si se reinicia Authelia.
 
 - La carpeta `deploy/secrets` contiene la cuenta y no se sube a git.
+
+
+### Trabajo a futuro
+
+**Conectar con Google Drive.** Se podrían crear versiones de `exportar` e `importar` que guarden y lean directamente en Google Drive. Antes habría que tener en cuenta que:
+
+- Hay que registrar una aplicación en Google Cloud, y cada persona debe darle permiso con su cuenta.
+
+- Mientras la aplicación está en modo de prueba, el permiso [caduca a los 7 días](https://developers.google.com/identity/protocols/oauth2).
+
+- Hay que comprobar el coste y los límites de uso en ese momento.
+
+- Se seguiría trabajando por turnos.
+
+**Vaciar el historial de Dagster sin perder las últimas materializaciones.** `limpiar` no reduce el historial, que crece con cada ejecución: tras 644 ejecuciones ocupaba 945 MB. En una copia se han hecho dos pruebas:
+
+- Borrar las ejecuciones antiguas con `delete_run`, una función de Dagster: se conservan las últimas materializaciones, pero apenas se libera espacio.
+
+- Borrar de `.dagster/history/runs` los archivos de las ejecuciones que no son la última de ningún asset: el historial baja a 295 MB y se conservan las últimas materializaciones, pero se pierde el detalle de esas ejecuciones. No es un método oficial y falta validarlo.

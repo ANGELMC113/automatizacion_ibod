@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 from dagster_ibod.columns import *
-from dagster_ibod.config import FechasDataset, UMBRAL_DIFERENCIA_ACTUALIZACION
+from dagster_ibod.config import FechasDataset, PATH_DATA, UMBRAL_DIFERENCIA_ACTUALIZACION
 from .utils import (
     buscar_version_mas_reciente,
     enriched_output,
@@ -95,7 +95,8 @@ def tsv_a_pandas_df(path: str | Path, **kwargs: Any) -> pd.DataFrame:
     }
     read_options.update(kwargs)
 
-    return pd.read_csv(path, **read_options)
+    # Los assets reciben paths relativos a data/. Si el path es absoluto, se usa tal cual.
+    return pd.read_csv(PATH_DATA / path, **read_options)
 
 
 # DuckDB IO ----------------------------------------------------------------------------------------------------

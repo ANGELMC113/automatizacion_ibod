@@ -8,7 +8,7 @@ carpeta_input = "tests"
 # No es necesario que la carpeta input se llame como el anyo
 
 inicio = "2000-01-01"
-fin = "2026-06-30"
+fin = "2024-06-30"
 
 # --------------------------------------------------------------------------------------------------------------
 # Overrides por dataset

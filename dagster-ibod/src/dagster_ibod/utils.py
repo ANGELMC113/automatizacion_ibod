@@ -338,7 +338,7 @@ def enriched_output(
     """Gestiona el output y llama a _gestionar_ckan (donde se decide si subir o no el dataset).    
 
     Devuelve un dg.Output con:
-    - El path apuntando al dataset guardado o al válido más reciente
+    - El path (relativo a data/) apuntando al dataset guardado o al válido más reciente
     - Su hash como data_version
     - Los tags como metadata
     - Una muestra del dataset en metadata
@@ -375,7 +375,7 @@ def enriched_output(
         metadata.update(metadata_extra)
 
     output_kwargs = {
-        "value": path,
+        "value": path.relative_to(PATH_DATA).as_posix(), # Relativo a data/: sirve en cualquier ordenador
         "data_version": dg.DataVersion(file_hash(path)),
         "metadata": metadata,
         **kwargs,

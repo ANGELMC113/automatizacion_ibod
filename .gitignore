@@ -1,5 +1,8 @@
 # Data
 dagster-ibod/data/
+dagster-ibod/ibod_*.zip
+dagster-ibod/copias/
+dagster-ibod/_importando/
 notebooks/dxvxm/data/
 
 # Secretos del acceso con Authelia

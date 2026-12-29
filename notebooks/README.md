@@ -26,6 +26,14 @@ Podemos usar el IDE que queramos o ejecutar `jupyter lab` y acceder a `localhost
 
 - Nota: es posible que el puerto sea distinto si `8888` está ocupado.
 
+También se pueden abrir desde el Jupyter Lab de `uv run ibod` (ver [dagster-ibod](../dagster-ibod/README.md#instalación-y-ejecución)). Para ello, con el entorno anterior activado, usar una sola vez:
+
+```bash
+python -m ipykernel install --user --name ibod-notebooks --display-name "Notebooks IBOD"
+```
+
+Después, elegir el kernel «Notebooks IBOD» al abrir cada notebook.
+
 El notebook `n0-cgpj-bbdd.ipynb`, en unas secciones de pruebas con modelos de IA, usa además `torch` y `transformers`. Ocupan varios GB, así que están comentados en [requirements.txt](./requirements.txt). Solo se recomienda instalar estas dependencias si se pretende hacer pruebas con modelos de machine learning.
 
 ## Organización

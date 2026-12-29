@@ -5,6 +5,9 @@ deploy/secrets/
 # Datos y estado (se montan como volúmenes)
 data/
 .dagster/
+ibod_*.zip
+copias/
+_importando/
 
 # Entornos y cachés
 .venv/

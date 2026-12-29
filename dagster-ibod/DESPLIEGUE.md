@@ -4,7 +4,7 @@ Documento hecho por Claude Opus 5.6.
 
 Guía para instalar y mantener Dagster y Jupyter Lab en un servidor Linux con Docker. Está pensada para quien administre el servidor: hace falta saber usar la terminal, git y Nginx.
 
-Para probarlo antes en un ordenador, seguir la [opción B del README](./README.md#opción-b-docker).
+Para probarlo antes en un ordenador, seguir la [opción C del README](./README.md#opción-c-docker).
 
 **Estado (diciembre de 2026):** el despliegue está preparado y probado en local, pero no se ha hecho en el servidor. Lo que falta está en [Pasos pendientes](#pasos-pendientes).
 

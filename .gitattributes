@@ -1,0 +1,2 @@
+# Los scripts de shell necesitan finales de línea de Linux, también si se clona en Windows
+*.sh text eol=lf

@@ -5,6 +5,7 @@ description = "Orquestación de datasets de la Iniciativa Barcelona Open Data"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "beautifulsoup4>=4.15.0",
+    "lxml>=6.0.0",              # Parser para scraping del CGPJ
     "ckanapi>=4.11",
     "dagster==1.13.26",
     "dagster-dg-cli==1.13.26",
@@ -19,6 +20,9 @@ dependencies = [
     "tabulate>=0.9.0",          # DataFrame.to_markdown
 ]
 
+[project.scripts]
+ibod = "dagster_ibod.cli:main"
+
 [dependency-groups]
 # Editor de archivos y los notebooks de src/notebooks
 jupyter = [
@@ -28,6 +32,13 @@ jupyter = [
 
 [tool.uv]
 default-groups = ["jupyter"]
+# Mac con Intel: últimas versiones publicadas para ese procesador. No afecta a los demás sistemas
+constraint-dependencies = [
+    "argon2-cffi-bindings<26 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "cryptography<49 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "pyproj<3.8 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "turbohtml<0 ; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -43,6 +54,3 @@ directory_type = "project"
 [tool.dg.project]
 root_module = "dagster_ibod"
 code_location_name = "dagster-ibod"
-registry_modules = [
-    "dagster_ibod.components.*",
-]
