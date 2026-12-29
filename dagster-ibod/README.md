@@ -591,7 +591,7 @@ Hay dos formas de ejecutarlo. Solo hace falta seguir una:
 
 - **[Opción A. Modo de desarrollo](#opción-a-modo-de-desarrollo-dg-dev)**: sin Docker. Es la más cómoda para crear o modificar automatizaciones. Incluye Jupyter Lab.
 
-- **[Opción B. Docker](#opción-b-docker)**: los mismos servicios que tendrá el servidor, Dagster y Jupyter Lab, todavía sin autenticación.
+- **[Opción B. Docker](#opción-b-docker)**: los mismos servicios que tendrá el servidor, Dagster y Jupyter Lab, con acceso mediante contraseña y código 2FA.
 
 En ambos casos, antes hay que haber clonado el repositorio, como indica el [README principal](../README.md#puesta-en-marcha).
 
@@ -647,24 +647,30 @@ Nota: es posible que los puertos sean distintos si esos están ocupados.
 
 1. Crear la carpeta `data` dentro de `dagster-ibod` si no existe.
 
-2. Usar `docker compose -f compose.yaml -f compose.local.yaml up -d --build`. La primera vez tarda unos minutos.
+2. Solo la primera vez, crear la cuenta de acceso. En la carpeta `dagster-ibod`:
 
-3. Abrir `localhost:3000` en un navegador para ver la interfaz.
+    ```bash
+    docker compose build
+    ./deploy/cuenta.sh certificado
+    ./deploy/cuenta.sh crear
+    ```
 
-    - Si el puerto está ocupado, añadir `DAGSTER_PORT=3001` (u otro) delante del comando del paso 2. Para Jupyter Lab es `JUPYTER_PORT`.
+    - Pide una contraseña de 12 caracteres o más.
 
-4. Para abrir Jupyter Lab, usar `docker compose exec jupyter jupyter server list`. Aparece una dirección como `http://042c918d8284:8888/?token=... :: /app`.
+    - Después, escanear `deploy/secrets/qr_2fa.png` con una app de códigos (por ejemplo, Google Authenticator o Aegis), guardar una copia en un gestor de contraseñas y borrar el archivo.
 
-    - Abrir en un navegador la parte anterior a `::`, cambiando `042c918d8284` (será distinto en cada caso) por `localhost`.
+3. Usar `docker compose -f compose.yaml -f compose.local.yaml up -d --build`. La primera vez tarda unos minutos.
 
-    - El token es la contraseña de acceso. Cambia cada vez que se recrea el contenedor.
+    - El puerto 443 debe estar libre. Si el 8080 está ocupado, añadir `IBOD_PUERTO=8081` (u otro) delante del comando.
 
-Para pararlo, usar `docker compose -f compose.yaml -f compose.local.yaml down`. El historial se conserva, salvo si se añade `-v`, que lo borra.
+4. Abrir `https://ibod.localhost` en un navegador, aceptar el aviso del certificado de prueba y entrar con el usuario `ibod`.
+
+Para pararlo, usar `docker compose -f compose.yaml -f compose.local.yaml down`. El historial y la cuenta se conservan, salvo si se añade `-v`, que borra el historial y el código 2FA. En ese caso, crear otro con `./deploy/cuenta.sh 2fa`.
 
 - El historial es distinto del que se usa sin Docker. Los datos de `data` son los mismos.
     - Es decir, cambiar la forma de ejecución puede cambiar qué datasets aparecen materializados en la interfaz.
 
-- Los cambios en `src` y `config` se aplican en la siguiente ejecución. Si se añade un asset, hay que pulsar «Reload definitions». Si cambian las dependencias, hay que repetir el paso 2.
+- Los cambios en `src` y `config` se aplican en la siguiente ejecución. Si se añade un asset, hay que pulsar «Reload definitions». Si cambian las dependencias, hay que repetir el paso 3.
 
 - Si una ejecución se queda a medias porque se ha reiniciado Docker, Dagster la da por fallida al cabo de 3 horas. Se puede cancelar antes desde la interfaz.
 
@@ -673,3 +679,15 @@ Para pararlo, usar `docker compose -f compose.yaml -f compose.local.yaml down`. 
 - Borrar un archivo desde Jupyter Lab es definitivo: no hay papelera.
 
 - Los notebooks sin actividad durante 1 hora se cierran para liberar memoria. Hay que volver a ejecutar sus celdas, pero el archivo no se pierde.
+
+**Cuenta de acceso:**
+
+- Es una sola cuenta compartida. Para cambiar la contraseña, usar `./deploy/cuenta.sh contrasena`. Para crear un código QR nuevo, `./deploy/cuenta.sh 2fa`: el anterior deja de servir. Los dos cierran las sesiones abiertas.
+
+- Cada código sirve una sola vez. Si dos personas entran a la vez, la segunda debe esperar al código siguiente (30 segundos).
+
+- Tras 5 contraseñas incorrectas, esa dirección IP queda bloqueada 15 minutos.
+
+- La sesión dura 12 horas, o 2 sin actividad. También se cierra si se reinicia Authelia.
+
+- La carpeta `deploy/secrets` contiene la cuenta y no se sube a git.

@@ -1,5 +1,6 @@
 # Secretos
 .env
+deploy/secrets/
 
 # Datos y estado (se montan como volúmenes)
 data/

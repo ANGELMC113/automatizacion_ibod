@@ -1,12 +1,14 @@
-# Solo para probar en un ordenador: publica Dagster (sin autenticación) y Jupyter Lab (con token)
-# en http://localhost:3000 y http://localhost:8888
+# Solo para probar en un ordenador: https://ibod.localhost con un certificado de prueba
 # No usar en el servidor.
 
 services:
-  dagster-webserver:
+  nginx:
+    # Para leer la clave del certificado de prueba, que solo puede leer su dueño
+    cap_add:
+      - DAC_READ_SEARCH
     ports:
-      - "127.0.0.1:${DAGSTER_PORT:-3000}:3000"
-
-  jupyter:
-    ports:
-      - "127.0.0.1:${JUPYTER_PORT:-8888}:8888"
+      - "127.0.0.1:443:8443"
+    volumes:
+      - ./deploy/nginx/local.conf:/etc/nginx/conf.d/local.conf:ro
+      - ./deploy/secrets/local.crt:/etc/nginx/local.crt:ro
+      - ./deploy/secrets/local.key:/etc/nginx/local.key:ro

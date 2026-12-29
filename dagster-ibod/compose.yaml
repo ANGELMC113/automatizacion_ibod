@@ -1,4 +1,5 @@
-# Servicios de Dagster y Jupyter Lab. No publica ningún puerto.
+# Servicios de Dagster y Jupyter Lab, con acceso protegido por Nginx y Authelia.
+# Solo publica Nginx, y solo en 127.0.0.1: el Nginx del servidor le reenvía las peticiones.
 # Para usarlo en local: docker compose -f compose.yaml -f compose.local.yaml up -d
 #
 # Límites: mem_limit es la RAM máxima y memswap_limit, la suma de RAM y swap.
@@ -15,10 +16,15 @@ x-dagster: &dagster
       IBOD_GID: ${IBOD_GID:-1000}
   init: true
   restart: unless-stopped
+  # Permisos mínimos: el código que se ejecuta aquí no puede conseguir más
+  security_opt: &sin_privilegios
+    - no-new-privileges:true
+  cap_drop: &sin_capacidades
+    - ALL
   environment:
     # Hora de los nombres de archivo y de los registros
     TZ: Europe/Madrid
-  logging:
+  logging: &registros
     driver: json-file
     options:
       max-size: 10m
@@ -60,7 +66,7 @@ services:
   # Interfaz web
   dagster-webserver:
     <<: *dagster
-    command: dagster-webserver --host 0.0.0.0 --port 3000 --workspace /opt/dagster/workspace.yaml
+    command: dagster-webserver --host 0.0.0.0 --port 3000 --workspace /opt/dagster/workspace.yaml --path-prefix /dagster
     volumes: *instancia
     depends_on:
       dagster-code:
@@ -68,7 +74,7 @@ services:
     mem_limit: 256m
     memswap_limit: 256m
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/server_info', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:3000/dagster/server_info', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -111,13 +117,89 @@ services:
     mem_limit: 256m
     memswap_limit: 1280m
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8888/api', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8888/jupyter/api', timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 60s
       start_interval: 3s
 
+  # Contraseña y código 2FA. La cuenta se crea con deploy/cuenta.sh
+  authelia:
+    image: authelia/authelia:4.39.28
+    command: --config /etc/authelia/configuration.yml
+    restart: unless-stopped
+    security_opt: *sin_privilegios
+    cap_drop: *sin_capacidades
+    # Arranca como root, prepara su carpeta y pasa a un usuario sin privilegios
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    logging: *registros
+    environment:
+      TZ: Europe/Madrid
+      PUID: ${IBOD_UID:-1000}
+      PGID: ${IBOD_GID:-1000}
+      IBOD_DOMINIO: ${IBOD_DOMINIO:-ibod.localhost}
+      X_AUTHELIA_CONFIG_FILTERS: template
+      # Cada contraseña comprobada usa 32 MB. Así se liberan antes de llegar a mem_limit
+      GOMEMLIMIT: 80MiB
+      AUTHELIA_SESSION_SECRET_FILE: /secrets/session_secret
+      AUTHELIA_STORAGE_ENCRYPTION_KEY_FILE: /secrets/storage_key
+    volumes:
+      - ./deploy/authelia/configuration.yml:/etc/authelia/configuration.yml:ro
+      - type: bind
+        source: ./deploy/secrets
+        target: /secrets
+        read_only: true
+        bind:
+          create_host_path: false
+      - authelia_data:/config
+    # Fuera de la red de Dagster y Jupyter: el código que se ejecuta ahí no llega a Authelia
+    networks:
+      - acceso
+    mem_limit: 112m
+    memswap_limit: 112m
+
+  # Única entrada. Pregunta a Authelia antes de dejar pasar cada petición
+  nginx:
+    image: nginx:1.30.9-alpine
+    restart: unless-stopped
+    security_opt: *sin_privilegios
+    cap_drop: *sin_capacidades
+    # Arranca como root y atiende las peticiones con un usuario sin privilegios
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    logging: *registros
+    environment:
+      TZ: Europe/Madrid
+    ports:
+      - "127.0.0.1:${IBOD_PUERTO:-8080}:8080"
+    volumes:
+      - ./deploy/nginx/ibod.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/nginx/rutas.conf:/etc/nginx/ibod/rutas.conf:ro
+      - ./deploy/nginx/inicio.html:/usr/share/nginx/ibod/inicio.html:ro
+    networks:
+      - acceso
+      - default
+    mem_limit: 32m
+    memswap_limit: 32m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/salud"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 3s
+
+networks:
+  acceso:
+
 volumes:
   # Historial de Dagster. "docker compose down -v" lo borra
   dagster_home:
+  # Código 2FA y registro de accesos. "docker compose down -v" también lo borra
+  authelia_data:

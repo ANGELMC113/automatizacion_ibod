@@ -1,0 +1,75 @@
+# Configuración de Authelia. Los secretos y la cuenta están en deploy/secrets y los crea deploy/cuenta.sh
+
+theme: auto
+
+server:
+  address: 'tcp://0.0.0.0:9091/authelia'
+  endpoints:
+    authz:
+      # Solo la sesión del navegador da acceso. Sin esto, también se aceptaría la contraseña en una cabecera
+      auth-request:
+        implementation: AuthRequest
+        authn_strategies:
+          - name: CookieSession
+
+log:
+  level: info
+
+totp:
+  issuer: Automatización IBOD
+
+webauthn:
+  disable: true
+
+ntp:
+  disable_failure: true
+
+authentication_backend:
+  password_reset:
+    disable: true
+  password_change:
+    disable: true
+  file:
+    path: /secrets/usuarios.yml
+    # Parámetros ajustados al límite de memoria de compose.yaml. Son los mismos que en cuenta.sh
+    password:
+      algorithm: argon2
+      argon2:
+        variant: argon2id
+        memory: 32768
+        iterations: 4
+        parallelism: 1
+
+# Contraseña y código 2FA para todo
+access_control:
+  default_policy: deny
+  rules:
+    - domain: '{{ env "IBOD_DOMINIO" }}'
+      policy: two_factor
+
+session:
+  cookies:
+    - name: ibod_sesion
+      domain: '{{ env "IBOD_DOMINIO" }}'
+      authelia_url: 'https://{{ env "IBOD_DOMINIO" }}/authelia'
+      default_redirection_url: 'https://{{ env "IBOD_DOMINIO" }}/'
+      inactivity: 2h
+      expiration: 12h
+      remember_me: -1
+
+# Bloqueo por IP y no por usuario: la cuenta es compartida y bloquearla dejaría a todos fuera
+regulation:
+  modes:
+    - ip
+  max_retries: 5
+  find_time: 10m
+  ban_time: 15m
+
+storage:
+  local:
+    path: /config/db.sqlite3
+
+# Obligatorio, aunque no se envían correos
+notifier:
+  filesystem:
+    filename: /config/notificaciones.txt
