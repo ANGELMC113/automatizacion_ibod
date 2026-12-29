@@ -40,7 +40,7 @@ Permite, entre otras funciones:
 
 - Ver las dependencias entre los datasets.
 
-- Buscar rápidamente datasets según sus cracterísticas clave.
+- Buscar rápidamente datasets según sus características clave.
 
 - Ejecutar la actualización de unos datasets en concreto o proyectos seleccionados.
 
@@ -70,7 +70,7 @@ En este proyecto las etiquetas se han usado para asignarles a los assets la sigu
 - Los proyectos asociados, mediante las labels "generico", "espanya", "catalunya", "lleida", "santa_coloma", "tenerife", "icd" y "reus".
 - El ámbito de trabajo: "ambito": "dxvxm".
 
-Las etiquetas de proyecto y de dataset histórico se asginan para cada asset en su definición. La etiqueta de ámbito de trabajo se asigna a todos los assets a través de un archivo defs.yaml, que permite recopilar todos los assets definidos en un directorio y, entre otras funciones, asignarles una etiqueta.
+Las etiquetas de proyecto y de dataset histórico se asignan para cada asset en su definición. La etiqueta de ámbito de trabajo se asigna a todos los assets a través de un archivo defs.yaml, que permite recopilar todos los assets definidos en un directorio y, entre otras funciones, asignarles una etiqueta.
 
 Los metadatos se han utilizado para darle al usuario información relevante sobre el dataset materializado:
 
@@ -78,7 +78,7 @@ Los metadatos se han utilizado para darle al usuario información relevante sobr
 - "n_filas": número de filas del dataset exportado.
 - "tamanyo_bytes": tamaño del archivo generado en bytes.
 - "tags": las etiquetas del dataset. Es necesario añadirlas a los metadatos para poder verlas en la interfaz.
-- "ruta": ruta del archivo generado para localizarlo fácilmente con Jupyer Lab.
+- "ruta": ruta del archivo generado para localizarlo fácilmente con Jupyter Lab.
 
 
 ##### Jobs
@@ -96,7 +96,7 @@ La interfaz de Dagster tiene varias pestañas, accesibles desde un menú lateral
 
 La pestaña más relevante para el proyecto es **Lineage**. En esta pestaña tenemos dos elementos:
 
-- Por un lado, una lista de todos los assets con un indicador del resultado de su última actualización. Esta lista se puede colpasar.
+- Por un lado, una lista de todos los assets con un indicador del resultado de su última actualización. Esta lista se puede colapsar.
 
 - Por otro lado, un mapa de los assets conectados según sus dependencias, y con el color según el estado:
 
@@ -120,14 +120,14 @@ La barra de búsqueda permite filtrar según el nombre, las etiquetas, los jobs.
 - `tag:"historico"`: muestra los assets históricos.
 - `tag:"catalunya"`: muestra los subsets de visualizaciones del proyecto de Cataluña. Nota: no muestra sus dependencias, porque las etiquetas de proyecto se reservan a las visualizaciones.
 - `job:"asset_job_proyecto_catalunya"`: muestra los datasets necesarios para actualizar el proyecto de Cataluña. Esto sí incluye las dependencias (así como los assets con `tag:"catalunya"`).
-- `job:"asset_job_proyecto_catalunya" or job:"asset_job_proyecto_espanya"`: datasets involucrados en lso proyectos de Cataluña o España. Útil para actualizar varios proyectos sin repetir la actualización de dependencias comunes innecesariamente.
+- `job:"asset_job_proyecto_catalunya" or job:"asset_job_proyecto_espanya"`: datasets involucrados en los proyectos de Cataluña o España. Útil para actualizar varios proyectos sin repetir la actualización de dependencias comunes innecesariamente.
 
 
 ### Formatos y versiones de los datasets
 
 #### Formato de los datasets
 
-Los archivos que se generen a través del Dagster tienen formato TSV (tab-separated values) y extensión de archivo `.tsv`, con codificación `utf-8-sig`, decimales separados mediante coma (`,`) y valores nulos representados por la no presencia de ningún valor (`""`). Este formato es altamente compatible, pudiéndose abrir com un editor de texto, una aplicación de spreadsheets como Google Sheets, Excel o LibreOffice Calc y siendo interpretado por Flourish.
+Los archivos que se generen a través del Dagster tienen formato TSV (tab-separated values) y extensión de archivo `.tsv`, con codificación `utf-8-sig`, decimales separados mediante coma (`,`) y valores nulos representados por la no presencia de ningún valor (`""`). Este formato es altamente compatible, pudiéndose abrir con un editor de texto, una aplicación de spreadsheets como Google Sheets, Excel o LibreOffice Calc y siendo interpretado por Flourish.
 
 Nota: Flourish solo interpreta correctamente los TSV si tienen la extensión `.tsv`.
 
@@ -138,7 +138,7 @@ Siempre que se materializa un asset, si no hay errores, se genera un nuevo archi
 
 Si se encuentran errores, pueden pasar dos cosas:
 
-- A. Que el error paralice el asset y sus descendendientes, o
+- A. Que el error paralice el asset y sus descendientes, o
 
 - B. que se use la última versión automáticamente, se guarde un warning, y se continue la ejecución de descendientes. Esto solo se hace en datasets que no tienen columna temporal, por lo que su actualización puede no ser necesaria (por ejemplo divisiones territoriales).
 
@@ -158,17 +158,15 @@ Cuando un asset no se pueda materializar (y tenga temporalidad, caso A), en la i
 
 En este caso, para los datasets acabados en error, no se generaría un archivo nuevo, pero tampoco se elimina el resultado anterior.
 
-Es decir, si ese dataset ya se ejecutó correctamente antes, Dagster no olvida la ruta al archivo. En otras palabras: si se vuelven a intentar ejecutar los descendientes, usarían la **útlima versión correcta**, pues Dagster solo la olvida si la sustituye por una nueva. Es relevante ver como este comportamiento no es igual cuando los descendientes se ejecutan *junto a* o *a la misma vez* que el ascendiente (el que da error), que cuando se ejectuan por separado. En un caso, se cancelan y acaban en error, en el otro caso usan una versión antigua.
+Es decir, si ese dataset ya se ejecutó correctamente antes, Dagster no olvida la ruta al archivo. En otras palabras: si se vuelven a intentar ejecutar los descendientes, usarían la **última versión correcta**, pues Dagster solo la olvida si la sustituye por una nueva. Es relevante ver como este comportamiento no es igual cuando los descendientes se ejecutan *junto a* o *a la misma vez* que el ascendiente (el que da error), que cuando se ejecutan por separado. En un caso, se cancelan y acaban en error, en el otro caso usan una versión antigua.
 
 **2. Error en los datos sin error en la ejecución**
 
 Es posible que en algún momento un asset se actualice erróneamente, pero que no cause un fallo en la ejecución. Este tipo de error se reflejaría en el dataset en sí (por ejemplo si hay columnas incorrectas, filas duplicadas, formatos incorrectos...).
 
-En este caso, Dagster generaría el nuevo asset, por tanto olvidando el anterior, comprometiendo todas las actualizaciones posteriores.
+En este caso, Dagster generaría el nuevo asset, comprometiendo sus descendientes y, si es un histórico, las actualizaciones posteriores.
 
-En el caso de los datasets históricos, como se construyen sobre su propia versión anterior, no se pueden simplemente regenerar de cero. Tampoco se puede simplemente borrar la última versión (la errónea) porque Dagster ha olvidado la ruta a la anterior.
-
-La solución en este caso es, tras borrar la versión errónea, crear una copia de la última versión correcta y renombrarla con el mismo nombre que tenía la versión errónea. Este nombre se puede ver en los metadatos de Dagster, en "ruta". Se recomienda copiar y no solo renombrar para no comprometer la trazabilidad, y no arriesgarnos a borrar la última copia correcta.
+Para solucionar esto, hay que borrar el asset erróneo, corregir la causa del error y volver a materializar.
 
 
 ### Métodos de descarga
@@ -181,7 +179,7 @@ Los datasets fuente se descargan de diversas maneras:
 
 - Mediante scraping: flujos de links y payloads que interactúan con la web para simular la interacción del usuario y descargar un dataset filtrado.
 
-- Descarga manual: el usuario debe serguir unas indicaciones para descargar el dataset, que la orquestación usa como input.
+- Descarga manual: el usuario debe seguir unas indicaciones para descargar el dataset, que la orquestación usa como input.
 
 
 ### ¿Cómo actualizo los datasets del proyecto?
@@ -216,7 +214,7 @@ En caso de error, el primer paso es ver los registros de Dagster. Debería ser f
 
 - Es posible que el error se derive de una característica del dataset no prevista (por ejemplo, que haya cambiado el nombre o el tipo de datos de una columna). Ajustar el código o el dataset de forma manual puede solucionar el error.
 
-- Si no conseguimos entender de dónde sale el error o arreglarlo solo mirando los registros o el dataset de entrada, será convenienten depurar.
+- Si no conseguimos entender de dónde sale el error o arreglarlo solo mirando los registros o el dataset de entrada, será conveniente depurar.
 
 Para depurar, hay varias opciones:
 
@@ -226,7 +224,7 @@ Para depurar, hay varias opciones:
 
 - Usar los Notebooks. Podemos descargar el dataset de entrada del asset que falla, e intentar entender qué sucede paso a paso.
 
-- Usar pdb. Permite abrir una consola interactiva de Python en un punto concreto de la ejecución de un asset. Más información en la documentación de Dagster: [Debugging assets during execution
+- Usar pdb (solo para ejecución mediante `dg dev`). Permite abrir una consola interactiva de Python en un punto concreto de la ejecución de un asset. Más información en la documentación de Dagster: [Debugging assets during execution
 ](https://dagster.io/docs/guides/log-debug/debugging/debugging-pdb).
 
 
@@ -245,7 +243,7 @@ Primero, debemos escoger en qué archivo .py ponerlo. Usualmente lo pondremos en
 
 Deberemos tener la automatización hecha para todos los datasets que intervengan en esta visualización. Más abajo se explica cómo añadir un dataset fuente.
 
-Para definir un nuevo asset se recomienda copiar uno similar. Si la visualización que queremos usa datos en diversos idiomas, necesitando por lo tanto dos subconjuntos diferentes de datos, deberemos usar un `multi_asset`. De lo contrario (solo 1 suboconjunto, sin traducción), bastará con un `asset`.
+Para definir un nuevo asset se recomienda copiar uno similar. Si la visualización que queremos usa datos en diversos idiomas, necesitando por lo tanto dos subconjuntos diferentes de datos, deberemos usar un `multi_asset`. De lo contrario (solo 1 subconjunto, sin traducción), bastará con un `asset`.
 
 En la función se declara como transformar los datos.
 
@@ -300,7 +298,7 @@ El nuevo asset o multi_asset debe cumplir una serie de requisitos.
 
 **Si es un `multi_asset`:**
 
-- Se deben definir los `outs` de cada idioma, usualmente "esp" y "cat". Para cada `out`, devemos dar una `key`, que es el equivalente al nombre de la función en un `asset` (es decir, se conforma de codigo__nombre__idioma).
+- Se deben definir los `outs` de cada idioma, usualmente "esp" y "cat". Para cada `out`, debemos dar una `key`, que es el equivalente al nombre de la función en un `asset` (es decir, se conforma de codigo__nombre__idioma).
 
     Ejemplo:
     ```
@@ -367,7 +365,7 @@ Si es necesario, también se pueden añadir códigos o grupos territoriales nuev
 
 Las constantes definidas en [columns.py](./src/dagster_ibod/columns.py) y [/catalogo_territorial.py](./src/dagster_ibod/catalogo_territorial.py) estarán disponibles en todos los archivos .py en los que se incluya `from dagster_ibod.asset_imports import *`.
 
-Para procesar nuevos datos, se recomeinda emplear la función `limpieza_inicial`, que transforma algunos valores en NaN y aplica el `schema matching`. Más información en la memoria final.
+Para procesar nuevos datos, se recomienda emplear la función `limpieza_inicial`, que transforma algunos valores en NaN y aplica el `schema matching`. Más información en [dev.md](./dev.md).
 
 
 #### ¿Cómo añado un nuevo ámbito de trabajo?
@@ -585,7 +583,7 @@ Lista de visualizaciones con este formato en la versión inicial (enero de 2027)
 
 ## Instalación y ejecución
 
-Estas indicaciones sirven para usar el programa en el mismo dispositivo en el que se instala (sistemas Linux), y no en un servidor. Esta sección aún está en construcción.
+Estas indicaciones sirven para usar el programa en el mismo dispositivo en el que se instala (sistemas Linux). Para instalarlo en un servidor, seguir [DESPLIEGUE.md](./DESPLIEGUE.md).
 
 Hay dos formas de ejecutarlo. Solo hace falta seguir una:
 

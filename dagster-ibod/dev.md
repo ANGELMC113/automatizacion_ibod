@@ -1,4 +1,4 @@
-# Información para desarolladores
+# Información para desarrolladores
 
 ## Enlaces de interés
 
@@ -10,3 +10,10 @@
 - Para saber más sobre Jupyter:
     - [jupyter.org](https://jupyter.org/)
     - [Jupyter Notebook Documentation](https://jupyter-notebook.readthedocs.io/en/stable/)
+
+
+## Ingeniería de datos
+
+### Schema matching
+
+TODO: explicar schema matching

@@ -2,7 +2,7 @@
 
 Durante el desarrollo de la versión inicial del proyecto, se han analizado varios datasets de este ámbito.
 
-Estas son las fuentes a las que peretenecen (notad que los números de la lista son IDs):
+Estas son las fuentes a las que pertenecen (notad que los números de la lista son IDs):
 
 - 1. [Portal Estadístico de la Delegación del Gobierno contra la Violencia de Género](https://estadisticasviolenciagenero.igualdad.gob.es/)
 
@@ -36,7 +36,7 @@ A continuación se da información de las fuentes relativas a su automatización
 
 - Cuestiones de calidad de datos.
 
-### Fuente 1. [Portal Estadístico del Gobierno contra la Violencia de Género]((https://estadisticasviolenciagenero.igualdad.gob.es/))
+### Fuente 1. [Portal Estadístico del Gobierno contra la Violencia de Género](https://estadisticasviolenciagenero.igualdad.gob.es/)
 
 Esta es una de las fuentes más relevantes y usadas de este ámbito de trabajo.
 
@@ -62,7 +62,7 @@ Para la automatización, se ha mantenido la descarga manual.
 
 Se utilizan de forma activa 5 datasets de esta fuente, más uno que se usó para una visualización permanente.
 
-Datasts usados activamente:
+Datasets usados activamente:
 
 - Feminicidios y huérfanos menores en la pareja o expareja
 
@@ -82,7 +82,7 @@ En conjunto, aportan 6 (7 con el dataset extra) indicadores (número de ...).
 
 - Todos los datasets permiten descargar los datos por CCAA y provincia. Además, los de órdenes de protección y denuncias también por partidos judiciales.
 
-- IBOD utiliza 2 de estos datasets desagregados solo por CCAA, 1 solo por porvincia, 1 por partido judicial + provincia + CCAA y 1 por provincia + CCAA (y el extra usa el total estatal).
+- IBOD utiliza 2 de estos datasets desagregados solo por CCAA, 1 solo por provincia, 1 por partido judicial + provincia + CCAA y 1 por provincia + CCAA (y el extra usa el total estatal).
 
 #### Desagregación temporal
 
@@ -98,7 +98,7 @@ En conjunto, aportan 6 (7 con el dataset extra) indicadores (número de ...).
 
 #### Formato de descarga
 
-- En las columnas se pone el indicador y en las filas se ponen las desagregaciones. Esto facila el unir los datos entre ellos siguiendo un esquema estándar.
+- En las columnas se pone el indicador y en las filas se ponen las desagregaciones. Esto facilita el unir los datos entre ellos siguiendo un esquema estándar.
 
 - El caso extra se excluye, porque solo es una tabla. Igualmente, se puede unir en un futuro al resto.
 
@@ -179,13 +179,13 @@ Se propone utilizar en su lugar la [BBDD ESTADISTICA JUDICIAL (PC-AXIS)](https:/
 
 - Hay una gran variedad de indicadores que comparten la desagregación territorial.
 
-La principal desentaja de usar la BBDD es que la actualización es anual.
+La principal desventaja de usar la BBDD es que la actualización es anual.
 
 #### Datasets e indicadores
 
 Se utilizan de forma activa 2 datasets de esta fuente, más uno cuyos datos no se actualizan desde 2023 (y que probablemente se empiece a sacar de otra fuente).
 
-Datasts usados activamente:
+Datasets usados activamente:
 
 - Forma de terminación de los procedimientos
 
@@ -260,7 +260,7 @@ Se emplean dos datasets del INEBase
 - No se han encontrado NaNs.
 
 ___
-### Fuente 5: [Dades Obertes Catalunya]((https://analisi.transparenciacatalunya.cat/))
+### Fuente 5: [Dades Obertes Catalunya](https://analisi.transparenciacatalunya.cat/)
 
 es muy sofisticado. Permite exportar un dataset entero a partir de un enlace permanente y tiene API pública.
 
@@ -268,7 +268,7 @@ Este portal está construido con [Socrata](https://dev.socrata.com/).
 
 - Utilizando el paquete de Python requests, se pueden codificar queries SQL en un enlace, para hacer una consulta compleja de forma sencilla.
 
-- La interfaz web también permite ejecutar consultar y ver la tabla conforme se va filtrando.
+- La interfaz web también permite ejecutar consultas y ver la tabla conforme se va filtrando.
 
 La extensión territorial de algunos datasets de esta fuente es España, pero la mayoría es de Cataluña.
 
@@ -276,7 +276,7 @@ La extensión territorial de algunos datasets de esta fuente es España, pero la
 
 Se utilizan de forma activa 5 datasets de esta fuente, más 2 que se están estudiando como posibilidades.
 
-Datasts usados activamente:
+Datasets usados activamente:
 
 - Atencions dels Serveis i oficines d'informació i atenció a les dones i Oficines de l’Institut Català de les Dones
 
@@ -334,16 +334,16 @@ En cuanto a la descarga manual, se documentaban dos formas de descargarlo:
 
 - 2. Buscando el dato de cada CCAA por separado.
 
-    - Este método aprece el único viable por que lo respecta a la calidad de los datos.
+    - Este método parece el único viable por lo que respecta a la calidad de los datos.
 
-Se ha decidio que la descarga no se va a trabajar, porque habría que emplear mucho tiempo en comparación a los datasets uniformes.
+Se ha decidido que la descarga no se va a trabajar, porque habría que emplear mucho tiempo en comparación a los datasets uniformes.
 
 - Para este caso, se empleará una plantilla que el usuario rellenará con los nuevos datos de cada CCAA, y se sumarán al registro y transformarán.
 
 ___
 ### Fuente 11: [Instituto Geográfico Nacional](https://api-features.ign.es/)
 
-Se propone como fuente de verdad para las geometrías de las CCAA, provincias y municpios de España (en 1 dataset).
+Se propone como fuente de verdad para las geometrías de las CCAA, provincias y municipios de España (en 1 dataset).
 
 Permite descargar los datos a través de API.
 
@@ -366,7 +366,7 @@ Se propone para usar las divisiones administrativas de Cataluña (como comarcas)
 
 Esta fuente es un artículo que contiene algunos datos en tablas. No se actualiza.
 
-### Fuente 12: [Intituto de las Mujeres](https://www.inmujeres.gob.es/elInstituto/queHacemos/memoria/home.htm)
+### Fuente 12: [Instituto de las Mujeres](https://www.inmujeres.gob.es/elInstituto/queHacemos/memoria/home.htm)
 
 Solamente se extrae un valor cada año del archivo PDF "Memoria de actividades". No se automatiza ni analiza, pero se documenta en el Excel.
 

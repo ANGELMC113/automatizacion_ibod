@@ -11,7 +11,7 @@ En la versión inicial, los datasets pertenecen al ámbito de trabajo [Datos X V
 El proyecto tiene 2 partes fundamentales, más una extra posible a futuro:
 
 1. **[Catálogo](./catalogo-flujos/README.md)** (sin finalizar; se deja a futuro)
-    - Catálogo visual e interactico de datos, dependencias y metadatos.
+    - Catálogo visual e interactivo de datos, dependencias y metadatos.
     - No se ha desarrollado más allá de un prototipo (solo frontend). Se deja como proyecto a futuro.
 
 2. **[Jupyter Notebooks](./notebooks/README.md)**

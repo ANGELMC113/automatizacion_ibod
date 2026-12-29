@@ -2,7 +2,7 @@
 
 Aplicación para documentar datos, proyectos y dependencias de una forma visual y manual.
 
-La característica clave que diferencia este catálogo de los principales catálogos *open source* es que permite documentar datasets y procesos ETL aunque estos no estén automatizados de ninguna manera, y por lo tanto se mentengan de forma manual.
+La característica clave que diferencia este catálogo de los principales catálogos *open source* es que permite documentar datasets y procesos ETL aunque estos no estén automatizados de ninguna manera, y por lo tanto se mantengan de forma manual.
 
 Esto permite un mayor nivel de abstracción y planificación integrada.
 
@@ -10,11 +10,11 @@ Actualmente contiene algunos ejemplos de Iniciativa Barcelona Open Data.
 
 **Importante** esta app está en desarrollo y no está finalizada:
 
-- El frontend está una fase bastante avanzada, pero falta una pieza importante: poder visualizar archivos CSV, modificarlos y guardarlos. Esto afecta tanto al frontend como al backend.
+- El frontend está en una fase bastante avanzada, pero falta una pieza importante: poder visualizar archivos CSV, modificarlos y guardarlos. Esto afecta tanto al frontend como al backend.
 
-   - También hay algunos errores puntuales que hay arreglar en el frontend, y algunas cosas que se deben pulir y mover al backend.
+   - También hay algunos errores puntuales que hay que arreglar en el frontend, y algunas cosas que se deben pulir y mover al backend.
 
-- No hay backend como tal, pero hay una propuesta de cómo se podría modelar y parte de esa propuesta está en en [src/types/lineage.ts](./src/types/lineage.ts)
+- No hay backend como tal, pero hay una propuesta de cómo se podría modelar y parte de esa propuesta está en [src/types/lineage.ts](./src/types/lineage.ts)
 
 ## Ejecución local (desarrollo)
 
@@ -30,7 +30,7 @@ Se recomienda descubrir la aplicación probándola. Los datos no persisten, porq
 
 ## Fundamentos y propuestas para seguir el desarrollo
 
-Hay una serie de conceptos que son lo más fundamental del software: los datasests, visualizaciones y proyectos.
+Hay una serie de conceptos que son lo más fundamental del software: los datasets, visualizaciones y proyectos.
 
 Se recomienda consultar la [documentación en pdf](./Documentación%20herramienta%20interna%20V1.pdf), en la que se hace una explicación de cómo se intentan abstraer todos estos conceptos de forma que se consiga una estructura con un buen balance entre rigidez y flexibilidad.
 
@@ -87,7 +87,7 @@ Este algoritmo no minimiza la longitud de las flechas, pero respeta el orden pla
 		- Se puede bloquear el del descendiente para no permitir cambios en la dirección opuesta (por lo tanto simplificando la implementación).
 		- Solo es relevante para los metadatos en la lista por defecto, el resto no conviene.
 - Se debe poder:
-	- Linkear todos los metadatos de golpe en unir un dataset lógico a su orígen.
+	- Linkear todos los metadatos de golpe en unir un dataset lógico a su origen.
 		- No hace falta poder hacerlo otra vez después.
 	- Linkear cada metadato por separado, en cualquier momento.
 		- En este caso, poder linkear con cualquiera de los ancestros conectados directamente (sin pasar por otros nodos). Se tiene que poder combinar (este metadato con el ancestro A, este metadato con el B).

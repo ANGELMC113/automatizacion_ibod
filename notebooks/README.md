@@ -38,13 +38,13 @@ Se organizan en carpetas por áreas de trabajo, subcarpetas por fuente y archivo
 
 - Se separan los diferentes datasets fuente para que sea más fácil localizar cada dataset en los Notebooks (usualmente, un dataset = un notebook)
 
-(En la primera versión, solamente está DxVxM, pero se organiza así des del inicio para poder separar las diferentes áreas de trabajo en un futuro).
+(En la primera versión, solamente está DxVxM, pero se organiza así desde el inicio para poder separar las diferentes áreas de trabajo en un futuro).
 
 A pesar de las separaciones, se pueden guardar datos en CSV desde un Notebook y cargarlos en cualquier otro Notebook.
 
 ## Áreas de trabajo
 
-Para cada área de trabajao se recomienda tener una documentación.
+Para cada área de trabajo se recomienda tener una documentación.
 
 **Áreas de trabajo:**
 
