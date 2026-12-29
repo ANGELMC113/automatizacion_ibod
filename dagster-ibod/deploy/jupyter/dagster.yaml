@@ -1,0 +1,11 @@
+# Configuración de Dagster dentro de Jupyter, para src/notebooks/debugger.ipynb.
+# Lee los resultados de Dagster en solo lectura y guarda lo demás aparte, así que no puede dañar el historial
+
+telemetry:
+  enabled: false
+
+local_artifact_storage:
+  module: dagster.core.storage.root
+  class: LocalArtifactStorage
+  config:
+    base_dir: /opt/dagster_home

@@ -1,4 +1,4 @@
-# Servicios de Dagster. No publica ningún puerto.
+# Servicios de Dagster y Jupyter Lab. No publica ningún puerto.
 # Para usarlo en local: docker compose -f compose.yaml -f compose.local.yaml up -d
 #
 # Límites: mem_limit es la RAM máxima y memswap_limit, la suma de RAM y swap.
@@ -85,6 +85,38 @@ services:
         condition: service_healthy
     mem_limit: 192m
     memswap_limit: 192m
+
+  # Gestor de archivos, editor y notebooks
+  jupyter:
+    <<: *dagster
+    command: jupyter lab --config /opt/jupyter/jupyter_server_config.py
+    environment:
+      TZ: Europe/Madrid
+      DAGSTER_HOME: /opt/dagster_jupyter
+    volumes:
+      # Mismas rutas que en dagster-code: Dagster guarda la ruta absoluta de cada resultado
+      - ./src:/app/src
+      - ./config:/app/config
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false
+      - dagster_home:/opt/dagster_home:ro
+      - ./deploy/jupyter/dagster.yaml:/opt/dagster_jupyter/dagster.yaml:ro
+      - ./deploy/jupyter/jupyter_server_config.py:/opt/jupyter/jupyter_server_config.py:ro
+    depends_on:
+      dagster-code:
+        condition: service_started
+    mem_limit: 256m
+    memswap_limit: 1280m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8888/api', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 3s
 
 volumes:
   # Historial de Dagster. "docker compose down -v" lo borra

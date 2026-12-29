@@ -1,7 +1,12 @@
-# Solo para probar en un ordenador: publica Dagster sin autenticación en http://localhost:3000
+# Solo para probar en un ordenador: publica Dagster (sin autenticación) y Jupyter Lab (con token)
+# en http://localhost:3000 y http://localhost:8888
 # No usar en el servidor.
 
 services:
   dagster-webserver:
     ports:
       - "127.0.0.1:${DAGSTER_PORT:-3000}:3000"
+
+  jupyter:
+    ports:
+      - "127.0.0.1:${JUPYTER_PORT:-8888}:8888"

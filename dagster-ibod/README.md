@@ -591,7 +591,7 @@ Hay dos formas de ejecutarlo. Solo hace falta seguir una:
 
 - **[Opción A. Modo de desarrollo](#opción-a-modo-de-desarrollo-dg-dev)**: sin Docker. Es la más cómoda para crear o modificar automatizaciones. Incluye Jupyter Lab.
 
-- **[Opción B. Docker](#opción-b-docker)**: los mismos servicios que tendrá el servidor. De momento incluye solo Dagster.
+- **[Opción B. Docker](#opción-b-docker)**: los mismos servicios que tendrá el servidor, Dagster y Jupyter Lab, todavía sin autenticación.
 
 En ambos casos, antes hay que haber clonado el repositorio, como indica el [README principal](../README.md#puesta-en-marcha).
 
@@ -651,7 +651,13 @@ Nota: es posible que los puertos sean distintos si esos están ocupados.
 
 3. Abrir `localhost:3000` en un navegador para ver la interfaz.
 
-    - Si el puerto está ocupado, añadir `DAGSTER_PORT=3001` (u otro) delante del comando.
+    - Si el puerto está ocupado, añadir `DAGSTER_PORT=3001` (u otro) delante del comando del paso 2. Para Jupyter Lab es `JUPYTER_PORT`.
+
+4. Para abrir Jupyter Lab, usar `docker compose exec jupyter jupyter server list`. Aparece una dirección como `http://042c918d8284:8888/?token=... :: /app`.
+
+    - Abrir en un navegador la parte anterior a `::`, cambiando `042c918d8284` (será distinto en cada caso) por `localhost`.
+
+    - El token es la contraseña de acceso. Cambia cada vez que se recrea el contenedor.
 
 Para pararlo, usar `docker compose -f compose.yaml -f compose.local.yaml down`. El historial se conserva, salvo si se añade `-v`, que lo borra.
 
@@ -661,3 +667,9 @@ Para pararlo, usar `docker compose -f compose.yaml -f compose.local.yaml down`. 
 - Los cambios en `src` y `config` se aplican en la siguiente ejecución. Si se añade un asset, hay que pulsar «Reload definitions». Si cambian las dependencias, hay que repetir el paso 2.
 
 - Si una ejecución se queda a medias porque se ha reiniciado Docker, Dagster la da por fallida al cabo de 3 horas. Se puede cancelar antes desde la interfaz.
+
+- En Jupyter Lab, los archivos se suben a las carpetas `data`, `config` o `src`. En la raíz no se puede escribir.
+
+- Borrar un archivo desde Jupyter Lab es definitivo: no hay papelera.
+
+- Los notebooks sin actividad durante 1 hora se cierran para liberar memoria. Hay que volver a ejecutar sus celdas, pero el archivo no se pierde.

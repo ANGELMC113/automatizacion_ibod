@@ -31,7 +31,11 @@ RUN uv sync --frozen --no-cache
 # Usuario sin privilegios. Debe coincidir con el dueño de los archivos en el servidor
 ARG IBOD_UID=1000
 ARG IBOD_GID=1000
-RUN mkdir -p /opt/dagster_home /home/ibod \
-    && chown -R "${IBOD_UID}:${IBOD_GID}" /app /opt/dagster_home /home/ibod
+# La raíz de Jupyter (/app) y sus archivos quedan de root: así, subir o editar algo ahí por error falla
+# en lugar de perderse al recrear el contenedor
+RUN mkdir -p /opt/dagster_home /opt/dagster_jupyter /home/ibod \
+    && chown -R "${IBOD_UID}:${IBOD_GID}" /app /opt/dagster_home /opt/dagster_jupyter /home/ibod \
+    && chown root:root /app /app/pyproject.toml /app/uv.lock \
+    && chmod 644 /app/pyproject.toml /app/uv.lock
 ENV HOME=/home/ibod
 USER ${IBOD_UID}:${IBOD_GID}

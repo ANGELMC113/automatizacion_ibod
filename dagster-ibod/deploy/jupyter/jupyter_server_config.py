@@ -1,0 +1,17 @@
+# Configuración de Jupyter Lab en Docker. En local, sin Docker, no se usa
+
+c = get_config()  # noqa: F821 # type: ignore
+
+c.ServerApp.ip = "0.0.0.0"
+c.ServerApp.port = 8888
+c.ServerApp.open_browser = False
+
+# Carpetas visibles: config, data y src
+c.ServerApp.root_dir = "/app"
+
+# Borrar es definitivo. Con la papelera, los archivos seguirían ocupando disco en carpetas ocultas
+c.FileContentsManager.delete_to_trash = False
+
+# Cierra los notebooks sin actividad durante 1 hora, para liberar memoria. Los archivos no se pierden
+c.MappingKernelManager.cull_idle_timeout = 3600
+c.MappingKernelManager.cull_interval = 300
