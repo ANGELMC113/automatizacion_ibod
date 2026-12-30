@@ -29,6 +29,7 @@ La primera versión se ha desarrollado a finales de 2026 por Ángel Morales ([an
 
 No es necesario leer la memoria del TFG para entender esta documentación ni trabajar el proyecto.
 
+
 ## Puesta en marcha
 
 La parte de orquestación se puede instalar y usar de forma independiente a los Notebooks de análisis de datos.
@@ -37,6 +38,14 @@ En cualquier caso, se recomienda:
 
 1. Clonar el repositorio de GitHub ([https://github.com/ANGELMC113/automatizacion_ibod.git](https://github.com/ANGELMC113/automatizacion_ibod.git)).
 
+    - Para ello, hay que tener [Git instalado](https://git-scm.com/install/) en el ordenador. El proceso a seguir depende del sistema.
+
+    - Para clonar el repositorio, desde una terminal de comandos:
+
+        ```
+        git clone https://github.com/ANGELMC113/automatizacion_ibod.git
+        ```
+
 2. Seguir el README correspondiente según el objetivo:
 
     - **Trabajar con Dagster** (actualizar datasets o crear automatizaciones): [instalación de la orquestación](./dagster-ibod/README.md#instalación-y-ejecución).
@@ -44,3 +53,16 @@ En cualquier caso, se recomienda:
     - **Analizar datos con los notebooks en local**: [instalación de los notebooks](./notebooks/README.md#instalación).
 
 Cada parte tiene su propio entorno virtual. No hace falta instalar las dos.
+
+
+## Consejos para facilitarnos la vida
+
+Buena parte de la instalación necesita usar la terminal.
+
+- Para abrir la terminal en un determinado directorio (carpeta), en Windows 11 y muchos sistemas Linux, se puede:
+
+    1. Abrir el explorador de archivos e ir a la carpeta de interés.
+
+    2. Hacer **clic derecho** -> "Abrir en Terminal"
+
+- Para cambiar de directorio en la consola, hay que usar `cd`.

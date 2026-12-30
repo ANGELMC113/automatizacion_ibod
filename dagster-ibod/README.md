@@ -28,7 +28,7 @@ Permite, entre otras funciones:
 
 - Editar y ejecutar código Python (.py o .ipynb).
 
-Un notebook (.ipynb) es un tipo de archivo de código que se separa en celdas. Estas celdas se pueden ejecutar de forma independiente y en el orden que queramos. Son muy útiles para desarrollar código de forma iterativa, paso a paso, viendo exactamente qué sucede en todo momento. Más tarde se destacarán usos en específico.
+Un Notebook (.ipynb) es un tipo de archivo de código que se separa en celdas. Estas celdas se pueden ejecutar de forma independiente y en el orden que queramos. Son muy útiles para desarrollar código de forma iterativa, paso a paso, viendo exactamente qué sucede. Más tarde se destacarán usos en específico.
 
 
 #### Dagster
@@ -50,7 +50,7 @@ Permite, entre otras funciones:
 
 ##### Assets
 
-Un **asset** es un "objeto persistente en memoria, como una tabla, archivo...". Se define mediante código, describiendo cómo se genera o actualiza. **Materializar** un asset significa ejecutar ese código, guardando los resultados en memoria.
+Un **asset** es un "objeto persistente en memoria, como una tabla, archivo...". Se define mediante código, describiendo cómo se genera o actualiza. **Materializar** un asset significa ejecutar ese código, guardando los resultados.
 
 Es relevante comprender cómo se relacionan los assets entre ellos. En Dagster, al definir un asset, se declaran sus dependencias. Estas dependencias pueden incluir el paso de datos o no incluirlo (en nuestro caso, se utiliza el paso de datos para recibir la ruta al archivo generado de cada asset del que depende el actual, facilitando la carga de los datos necesarios). Definiendo estas dependencias, los assets se estructuran en un grafo dirigido acíclico (DAG, de las siglas en inglés de *directed acyclic graph*), en el que la dirección de A a B señala que B depende de A y se debe ejecutar posteriormente a A, y acíclico porque un ciclo indicaría una situación imposible de conseguir debido a que el estado inicial dependería del propio resultado de las ejecuciones de los assets del ciclo.
 
@@ -86,7 +86,7 @@ Los metadatos se han utilizado para darle al usuario información relevante sobr
 
 Los jobs de Dagster permiten, entre otras cosas, materializar fácilmente un subconjunto predeterminado de assets.
 
-Se crean automáticamente, en el momento de cargar las definiciones, un job por cada etiqueta de proyecto, que permite materializar los subconjuntos de las visualizaciones de ese proyecto junto con sus dependencias.
+Se crea automáticamente, un job por cada etiqueta de proyecto, que permite materializar los subconjuntos de las visualizaciones de ese proyecto junto con sus dependencias. Dagster hace este proceso en el momento de cargar las definiciones.
 
 Para actualizar múltiples proyectos simultáneamente sin repetir la materialización de sus dependencias comunes, se pueden materializar desde la pestaña de Lineage de la interfaz, filtrando los proyectos que pertenezcan a la unión de los jobs a actualizar. Por ejemplo: `job:"asset_job_proyecto_catalunya"  or job:"asset_job_proyecto_reus"`. 
 
@@ -122,6 +122,8 @@ La barra de búsqueda permite filtrar según el nombre, las etiquetas, los jobs.
 - `tag:"catalunya"`: muestra los subsets de visualizaciones del proyecto de Cataluña. Nota: no muestra sus dependencias, porque las etiquetas de proyecto se reservan a las visualizaciones.
 - `job:"asset_job_proyecto_catalunya"`: muestra los datasets necesarios para actualizar el proyecto de Cataluña. Esto sí incluye las dependencias (así como los assets con `tag:"catalunya"`).
 - `job:"asset_job_proyecto_catalunya" or job:"asset_job_proyecto_espanya"`: datasets involucrados en los proyectos de Cataluña o España. Útil para actualizar varios proyectos sin repetir la actualización de dependencias comunes innecesariamente.
+
+El botón para recargar las definiciones (reload definitions) permite cargar la mayoría de cambios que hagamos en el código sin reiniciar el Dagster.
 
 
 ### Formatos y versiones de los datasets
@@ -183,29 +185,135 @@ Los datasets fuente se descargan de diversas maneras:
 - Descarga manual: el usuario debe seguir unas indicaciones para descargar el dataset, que la orquestación usa como input.
 
 
-### ¿Cómo actualizo los datasets del proyecto?
+### ¿Cómo actualizo los datasets?
 
-En esta primera versión, las actualizaciones son asistidas, pero no automáticas en el pleno sentido de la palabra, ya que no se ejecutan automáticamente. El usuario debe comprobar periódicamente si las fuentes se han actualizado, decidir cuándo se realiza la actualización y ejecutarla en ese momento.
+#### Pasos generales
 
-Un usuario debe acceder tanto al Jupyter Lab como al Dagster en el hosting de IBOD (servidor Hetzner) y manualmente realizar algunos pasos.
+En esta primera versión, las actualizaciones son asistidas, pero no automáticas en el pleno sentido de la palabra, ya que no se ejecutan automáticamente. El usuario debe comprobar periódicamente si las fuentes se han actualizado, decidir cuándo se realiza la actualización y ejecutarla en ese momento, usando Dagster. El uso de Jupyter Lab es opcional.
 
 Los pasos manuales que el usuario debe realizar son:
 
-- Descargar algunos de los datasets.
+- Configurar la actualización (establecer fechas para descargar y seleccionar una nueva carpeta `input`) en `parametros_ejecucion.toml`.
 
-- Seleccionar los proyectos a actualizar (por ejemplo Lleida y Reus)
+- Descargar algunos de los datasets y ponerlos en `input`.
 
-- Materializar los datasets, comprobar el resultado y depurar posibles errores.
+- Seleccionar los proyectos a actualizar (por ejemplo Lleida y Reus).
+
+- Materializar los datasets mediante **jobs**, comprobar el resultado y depurar posibles errores.
+
+- Subir los nuevos datasets a Flourish y, si conviene, a Google Drive.
+
+Además, hacen falta algunos pasos extra previos o posteriores según el método de ejecución:
+
+- Si es en un servidor compartido, solo hará falta iniciar sesión. Los datos ya están en el servidor, y mediante Jupyter Lab se pueden descargar si conviene.
+
+- Si es en local, es necesario importar y exportar tanto los datos como el historial del Dagster (no confundir con los datasets históricos). Los comandos `importar` y `exportar` requieren que Dagster esté apagado.   
 
 
+#### Guía de actualización
 
--> Dirigirse a Jupyter Lab y subir los datasets en ...
+A continuación se describe cómo actualizar los datasets, asumiendo que ya se sabe cómo ejectuar Dagster, y que se usa la instalación local y ejecución mediante comando `ibod`. La explicación de cómo ejecutar Dagster está [más abajo](#instalación-y-ejecución).
 
--> Dirigirse a Dagster ...
 
--> Materializar ...
+1. **Decidir qué proyectos (o visualizaciones) actualizar**
 
-...
+    - Es necesario para saber qué datasets hay que descargar.
+
+
+2. **Configurar parámetros de la actualización en [config/parametros_ejecucion.toml](./config/parametros_ejecucion.toml)**
+
+    Se deben hacer 2 pasos:
+
+    1. Escoger un nuevo nombre para la carpeta de input de la actualización. Ejemplos: `2026`, `junio_2026`, `2026_reus`...
+
+    2. Establecer las fechas límite de la actualización.
+
+        - Se descargarán los datos que estén completamente dentro de la ventana definida entre ambas fechas (inicio y fin) incluidas.
+
+            - Por ejemplo, si definimos como fechas `2024-01-01` y `2026-07-15`, descargaríamos:
+
+                - 2024 y 2025 enteros. 2026 no, porque no está entero.
+
+                - Todos los trimestres de 2024 y 2025, y los dos primeros de 2026. El resto no, porque no están enteros.
+
+                - Todos los meses de 2024, 2025 y los primeros 6 meses de 2026. Julio no, porque no está entero.
+
+        - En la primera versión del proyecto, todos los datasets con desagregación temporal tienen datos **anuales**.
+
+            - Se recomienda usar siempre años enteros, entre el `01-01` (inicio) y el `12-31` (fin), equivalente a seleccionar una lista de años.
+
+
+3. **Importar datos e historial de Google Drive (solo para ejecución en local)**
+
+    1. Descargar la carpeta más reciente `.zip` del Drive con datos e historial de Dagster. Se llama `ibod_dagster_fecha.zip`, siendo la fecha un código.
+
+    2. En una terminal desde la carpeta `dagster_ibod`, ejecutar `uv run ibod importar ARCHIVO.zip`, usando una ruta válida al archivo `.zip`.
+
+
+4. **Descargar datasets de forma manual**
+
+    - En el Google Drive, hay que dirigirse al Sheets de proyectos y datasets, y para todos los datasets necesarios, ver el método de descarga. Hay que descargar manualmente todos los datasets necesarios con método de descarga "manual".
+
+        - Estos datasets se deben poner en la nueva carpeta dentro de `input`. El comando `uv run ibod importar ARCHIVO.zip` da una pista sobre dónde está esa carpeta (depende del nombre que le hayamos dado en el paso anterior).
+
+        - Los nombres deben ser los que se indican en Google Drive.
+
+        - Está pendiente hacer y mantener un índice que indique qué datasets se emplean en cada proyecto. Esto haría más fácil la descarga manual de datasets (*para tal proyecto, necesitas estos datasets*).
+
+
+5. **Ejecutar Dagster**
+
+    - Usar `uv run ibod` para abrir Dagster y Jupyter Lab.
+
+    - Acceder al enlace imprimido en la consola, usualmente `localhost:3000`
+
+
+6. **Materializar los proyectos seleccionados**
+
+    1. En la interfaz de Dagster, dirigirse a **Lineage** (el grafo).
+
+    2. En la barra de búsqueda del grafo, buscar la unión de los diferentes **jobs** correspondientes a los proyectos que queremos actualizar.
+
+        - Para ello, hacer clic en la barra, escribir "job" y seleccionar uno de los proyectos. Hacer clic en "Or" y volver a escribir "job". Repetir esto para cada proyecto.
+
+        - Ejemplo: actualizar Cataluña e ICD: `job:"asset_job_proyecto_catalunya"  or job:"asset_job_proyecto_icd" `
+
+        - Importante: usar *jobs* y no *tags*. Las tags no incluyen dependencias.
+
+        - Alternativa para materializar solo visualizaciones:
+
+            - En la barra, escribir "+" junto con el código, por ejemplo "+v_1_2" y seleccionar el asset de interés. Clicar "Or", escribir "+", otro código, y así para cada visualización.
+
+            - Ejemplo: `+key:"v_2_1__ordenes_canarias__esp"  or +key:"v_1_2__evolucion_denuncias__cat"  `
+
+            - El "+" delante de cada elemento incluye sus dependencias.
+
+    3. Comprobar que tenemos en pantalla y en la lista los assets de interés, y clicar en "Materialize All" para materializar los assets visibles (filtrados).
+
+    4. Esperar a que acabe la ejecución y comprobar si hay errores.
+
+
+7. **Exportar datos e historial (solo para ejecución en local)**
+
+    1. Cerrar Dagster usando `CTRL C` en la consola.
+
+    2. Usar `uv run ibod exportar`. Esto genererá un nuevo archivo `.zip`.
+
+    3. Si queremos reducir el tamaño del `.zip`, opcionalmente, podemos usar `uv run ibod limpiar ARCHIVO.zip`. Esto crea otro `.zip` solo con las últimas versiones de cada dataset (por defecto, 2 últimas versiones).
+
+    4. Subir el archivo `.zip` al Drive, para reemplazar al anterior (es buena práctica no borrar el anterior, sino conservar algunos por si acaso en una carpeta con copias de seguridad en el Drive).
+
+        - Si hemos usado el `limpiar`, también hay que subir el `.zip` completo (sin limpiar) a una carpeta con las versiones completas (esta carpeta debería ser diferente a la de copias de seguridad, porque es algo más relevante).
+
+
+8. **Subir datasets a Flourish**
+
+    - Dirigirse a cada visualización de Flourish y comparar los datos con el dataset correspondiente generado por Dagster. Comprobar coherencia.
+
+    - Subir datasets nuevos a Flourish mediante el botón de subir datasets. Reemplazar el dataset de la visualización y no hacer más cambios.
+
+    - Opcionalmente, subir los datsets a Google Drive. No se recomienda, porque puede generar confusión y duplicados innecesarios. Solo sirve para poder previsualizar desde Google Drive.
+
 
 ### ¿Qué hago en caso de error?
 
@@ -608,7 +716,7 @@ Hay tres formas de ejecutarlo. Solo hace falta seguir una:
 
 - **Sistemas compatibles:** Linux, Windows de 64 bits (no ARM) y macOS 14 o posterior. En los Mac con procesador Intel debería funcionar, pero sin garantía.
 
-    - Por ahora solo se ha probado en Linux.
+    - Por ahora se ha probado en Linux (Ubuntu 24.04.5 LTS) y Windows 11. Falta probarlo en macOS.
 
 - **En Windows**, el proyecto debe estar preferiblemente en una carpeta con una ruta corta, como `C:\ibod`. Los nombres de los datasets son largos y Windows limita la longitud de las rutas (aunque debería haber margen suficiente).
 
@@ -619,6 +727,8 @@ Hay tres formas de ejecutarlo. Solo hace falta seguir una:
 #### 1. Instalar
 
 1. Instalar [uv](https://docs.astral.sh/uv/getting-started/installation/). Gestiona las dependencias y la versión de Python (3.12).
+
+    - Si teníamos una terminal abierta, lo más fácil es reiniciarla para que detecte el comando `uv` recién instalado.
 
 2. Clonar el repositorio, como indica el [README principal](../README.md#puesta-en-marcha).
 
@@ -643,6 +753,8 @@ Hay tres formas de ejecutarlo. Solo hace falta seguir una:
 - Si un puerto está ocupado, se puede elegir otro: `uv run ibod --puerto-dagster 3001 --puerto-jupyter 8889`.
 
 - Para exportar e importar, Dagster debe estar cerrado. Tras cerrarlo, la comprobación puede tardar hasta 45 segundos.
+
+- Si se mueve la instalación en el ordenador, se debe usar `uv sync` nuevamente. De lo contrario, fallará el comando `uv run ibod`.
 
 
 #### 3. Compartir los datos y el historial
