@@ -242,12 +242,18 @@ A continuación se describe cómo actualizar los datasets, asumiendo que ya se s
 
             - Se recomienda usar siempre años enteros, entre el `01-01` (inicio) y el `12-31` (fin), equivalente a seleccionar una lista de años.
 
+        - **Importante: no incluir años que las fuentes todavía no hayan publicado enteros.** Hay que ir con cuidado con el año en curso y con los más recientes, porque algunas fuentes publican con retraso.
+
+            - Algunos datasets darían error, pero otros guardarían el año incompleto en el histórico como si estuviera entero. Al actualizarlo más adelante con los datos completos, en la mayoría de casos dará error y habrá que reemplazar ese año manualmente (ver [cómo regenerar un año](#regenerar-un-año-de-un-histórico)). Se recomienda no descargar años parciales si no es necesario.
+
+            - Si la fecha de fin es futura, Dagster no carga los assets y muestra un error.
+
 
 3. **Importar datos e historial de Google Drive (solo para ejecución en local)**
 
     1. Descargar la carpeta más reciente `.zip` del Drive con datos e historial de Dagster. Se llama `ibod_dagster_fecha.zip`, siendo la fecha un código.
 
-    2. En una terminal desde la carpeta `dagster_ibod`, ejecutar `uv run ibod importar ARCHIVO.zip`, usando una ruta válida al archivo `.zip`.
+    2. En una terminal desde la carpeta `dagster-ibod`, ejecutar `uv run ibod importar ARCHIVO.zip`, usando una ruta válida al archivo `.zip`.
 
 
 4. **Descargar datasets de forma manual**
@@ -335,6 +341,50 @@ Para depurar, hay varias opciones:
 
 - Usar pdb (solo para ejecución mediante `dg dev`). Permite abrir una consola interactiva de Python en un punto concreto de la ejecución de un asset. Más información en la documentación de Dagster: [Debugging assets during execution
 ](https://dagster.io/docs/guides/log-debug/debugging/debugging-pdb).
+
+
+#### Regenerar un año de un histórico
+
+Al actualizar un histórico, cada año del intervalo se sustituye entero por el nuevo. Antes se comparan las filas de ambas versiones, sin tener en cuenta el orden. Una fila se considera perdida si ya no está en los datos nuevos o si ha cambiado alguno de sus valores.
+
+- **Si no se pierde ninguna fila**, se actualiza. Puede haber filas añadidas.
+
+- **Si se pierde como máximo el 10 % de las filas de un año**, se actualiza y se guarda un warning en los registros de la ejecución, con el número de filas y algunos ejemplos.
+
+- **Si se pierde más del 10 %, o desaparecen un año o una columna con datos**, da error (`ValidacionHistoricoError`) y el histórico anterior no cambia.
+
+El límite se define en `UMBRAL_FILAS_PERDIDAS`, en [config.py](./src/dagster_ibod/config.py).
+
+**Conviene leer los warnings antes de publicar los datos**: una pérdida pequeña puede incluir todas las filas de una provincia, y varias pérdidas pequeñas seguidas se acumulan. Las versiones anteriores se conservan, por si hay que recuperarlas.
+
+Si el histórico tiene un año incompleto, el resultado al actualizarlo depende del dataset:
+
+- Si cada fila es un caso (SIAD y línea telefónica), normalmente solo se añaden las filas que faltan, sin error.
+
+- Si las filas son totales (el resto de datasets), los valores cambian y lo más probable es que dé error.
+
+En caso de error, primero hay que comprobar si los datos nuevos son correctos. Si lo son, se puede regenerar el año desde cero:
+
+1. Ir a la carpeta del histórico en `data/dxvxm/output` y hacer una copia, en otra carpeta, del archivo `.tsv` más reciente.
+
+2. Abrir el archivo original y borrar **todas** las filas de ese año. Si solo se borra una parte, puede volver a dar error.
+
+3. Guardarlo con el mismo nombre y formato: TSV (separado por tabuladores) y codificación UTF-8.
+
+4. Comprobar que ese año está entero dentro de las fechas de `parametros_ejecucion.toml`. Si no lo está, el histórico se quedará sin ese año, sin avisar.
+
+5. Volver a materializar el histórico junto con sus dependencias (con "+" delante, como en la [guía de actualización](#guía-de-actualización)) y comprobar que el año vuelve a estar.
+
+Se puede hacer con una hoja de cálculo (Excel, LibreOffice...) o con un notebook de Jupyter Lab. Con una hoja de cálculo, hay que importar todas las columnas como texto para que no cambie fechas ni decimales, y revisar la codificación al guardar. Con un notebook, el resto del archivo queda intacto:
+
+```python
+import pandas as pd
+
+ruta = "ruta/al/historico.tsv"
+df = pd.read_csv(ruta, sep="\t", encoding="utf-8-sig", dtype=str, keep_default_na=False)
+df = df[df["Año"] != "2025"]    # En los datasets en catalán, la columna es "Any"
+df.to_csv(ruta, sep="\t", encoding="utf-8-sig", index=False)
+```
 
 
 ### ¿Cómo expando el programa para crear nuevas visualizaciones y datasets?

@@ -23,7 +23,7 @@ fin = "2024-06-30"
 
 [datasets."a2-feminicidios_victimas_menores"]
 # inicio = "2024-01-01"
-# fin = "2018-12-31"
+# fin = "2026-06-30"
 
 [datasets."a3-denuncias"]
 # inicio = "2024-01-01"

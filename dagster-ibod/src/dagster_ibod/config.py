@@ -52,7 +52,7 @@ class ParametrosToml:
 
 
 def _validar_coherencia_fechas(fechas: FechasDataset) -> None:
-    """Comprueba que la fecha de inicio no sea posterior a la fecha de fin."""
+    """Comprueba que la fecha de inicio no sea posterior a la fecha de fin y que la de fin no sea futura."""
     if pd.isna(fechas.inicio) or pd.isna(fechas.fin):
         raise ValueError(f"Fechas inválidas para el dataset. Inicio: {fechas.inicio} Fin: {fechas.fin}")
 
@@ -61,6 +61,10 @@ def _validar_coherencia_fechas(fechas: FechasDataset) -> None:
         f"Inicio: {fechas.inicio} "
         f"Fin: {fechas.fin} "
     )
+
+    # Con fechas futuras, algunos datasets guardarían el año en curso como si estuviera completo
+    if fechas.fin > pd.Timestamp.today():
+        raise ValueError(f"La fecha final de descarga no puede ser futura. Fin: {fechas.fin.date()}")
 
 
 def _a_timestamp(valor: str) -> pd.Timestamp:
@@ -221,16 +225,15 @@ DEFAULT_EXECUTOR = dg.in_process_executor # Ejecución serial, sin paralelismo d
 MAX_WORKERS = 2 # Número de workers en paralelismo de Python (en un mismo asset de Dagster)
 """Número de hilos máximos para ejecuciones en paralelo."""
 
-UMBRAL_DIFERENCIA_ACTUALIZACION = 0.10
+UMBRAL_FILAS_PERDIDAS = 0.10
 """
-Umbral máximo de filas perdidas o valores diferentes tras una actualización
-(en un mismo intervalo de tiempo).
+Proporción máxima de filas de un histórico que se pueden perder en un año al actualizarlo.
+Una fila se pierde si se elimina o si cambia alguno de sus valores.
 
 Ejemplo, si es 0.10:
 
-- Si al actualizar un dataset anual, en el 2024, vemos que hay un 10% menos de filas,
-saltará un error y se cancelará la actualización del histórico. Lo mismo sucede si
-un 10% de valores son diferentes.
+- Si al actualizar el 2024 se pierde un 3% de las filas, se actualiza y se guarda un warning.
+- Si se pierde un 11%, salta un error y se cancela la actualización del histórico.
 """
 
 
